@@ -1,27 +1,14 @@
-# `java(fn)` Organization — Introductory & Tutorial Guide
+# `java(fn)`
 
-Functional programming brings clarity and predictability to code, but in idiomatic Java, developers often hit friction: exceptions used for ordinary control flow, stream pipelines broken by checked exceptions, mutable wrappers introduced just to pass state down a chain, and signatures that hide whether an operation can fail.
-
-`java(fn)` is a suite of lightweight, dependency-free Java libraries designed to make functional programming practical, readable, and safe in modern Java. Rather than imposing an alien paradigm or heavy runtime overhead, it gives you composable, type-safe primitives that fit naturally into standard Java idioms.
-
-This guide serves a dual purpose:
-
-* **As an introduction:** Read from the beginning to understand how `java(fn)` reshapes everyday error handling, data flow, and stream processing.
-* **As a reference:** Jump directly to any module or type below for idiomatic usage, patterns, and API details.
-
-All modules require Java 17+, have zero third-party runtime dependencies, and are published independently so you can adopt only what your project needs:
+Lightweight Java libraries for explicit error handling, immutable tuples, and everyday functional ergonomics. Zero third-party dependencies, Java 17+.
 
 | Project | Artifact | Current version | Overview |
 |---------|----------|-----------------|----------|
-| `javafn` (core) | `org.javafn:javafn` | 2.4.0 | Explicit error handling via `Result`, `Try`, `Either`, `ResultBatch`, `ResultFold`, and primitive-specialized variants |
+| `javafn` (core) | `org.javafn:javafn` | 2.4.0 | Explicit error handling via `Result`, `Try`, `Results`, `ResultBatch`, `ResultFold`, `Either`, and primitive-specialized variants |
 | `javafn-tuples` | `org.javafn:javafn-tuples` | 1.1.5 | Immutable, strongly-typed `Pair`, `Trio`, `Quad`, `Index`, primitive specializations, and stream companions |
 | `javafn-utils` | `org.javafn:javafn-utils` | 0.2.0 | Lightweight developer ergonomics (`ToDo`, `Expect`, `RestartingThread`, `Data`, `Haltable`, `Iter`) |
 
----
-
 ## Dependency Setup
-
-Add the modules you need to your build configuration:
 
 **Maven**
 
@@ -51,52 +38,54 @@ implementation 'org.javafn:javafn-tuples:1.1.5'
 implementation 'org.javafn:javafn-utils:0.2.0'
 ```
 
-*Compatibility & Stability:* All modules target Java 17 bytecode. Core APIs follow semantic versioning within major releases; minor naming refinements continue to lean toward idiomatic Java style rather than Scala conventions.
-
-For questions or discussions, contact `org.javafn`at`javafn.org` or open an issue on GitHub.
-
 ---
 
 ## `javafn` (Core)
 
-The core module rethinks how failure and alternative values are modeled in Java. In conventional code, methods throw exceptions when things go wrong, forcing callers to guess what might fail, cluttering call sites with `try/catch` blocks, and making stream pipelines awkward to write.
+Instead of hiding failure behind unchecked exceptions or breaking stream pipelines with `try`/`catch`, `javafn` puts failure in the return type: `Result<OK>` is a sealed interface that is either `Result.Ok<OK>` (a non-null value) or `Result.Err<OK>` (an `AnyError`).
 
-`javafn` moves failures into the type system: methods explicitly declare what they return on success and failure via `Result<OK>`. Complementing `Result`, the library provides `Try` to bridge throwing legacy APIs, `Either` for neutral sum types where neither side represents an error, `ResultBatch` and `ResultFold` for aggregating validation failures across homogeneous streams or heterogeneous multi-field operations, and primitive specializations to avoid auto-boxing overhead.
+| When you need to… | Reach for |
+|-------------------|-----------|
+| Chain fallible steps, short-circuiting on the first failure | `Result` (`map`, `flatMap`, or the escape-hatch pattern) |
+| Wrap an exception-throwing JDK or third-party API | `Try` (`toGet`, `to`, `toMap`, `toUse`) |
+| Parse numbers or check nulls without exception overhead | `Results` (`parseInt`, `parseLong`, `decode*`, `requireNonNull`) |
+| Filter & unwrap a `Stream<Result<T>>` (with optional error logging) | `Stream::mapMulti` + `Oks.extract()` / `Oks.extractOr(...)` |
+| Validate a homogeneous stream and collect every error | `ResultBatch` (`Result.batch()`) |
+| Validate heterogeneous fields (mixed types/primitives) and collect every error | `ResultFold` (`ResultFold.create()`) |
+| Avoid boxing for `int`, `long`, `double`, or `void` outcomes | `IntResult`, `LongResult`, `DoubleResult`, `VoidResult` |
+| Return one of two equally valid alternatives (neither is an error) | `Either<L, R>` |
 
 ---
 
 ### `Result<OK>`
 
-A `Result<OK>` represents an operation that has completed: it is either a success (`Result.Ok<OK>`) holding a value, or a failure (`Result.Err<OK>`) holding an `AnyError`. Because `Result` is a sealed interface, callers are guided by the compiler to handle both outcomes explicitly. Unchecked exceptions no longer hide behind innocent method signatures, and errors can be transformed, chained, or recovered from fluently.
-
 #### Construction
 
-Create results using `Result.ok(...)` and `Result.err(...)`. Errors can be constructed from plain messages, formatted strings, exceptions, or domain enums:
+`Result.ok(...)` wraps a non-null value; `Result.err(...)` accepts a message, format string, `Exception`, `Enum`, `List<String>`, or `AnyError`:
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#result_creation -->
 ```java
 final Result<Foo> ok = Result.ok(new Foo());
 final Result<Foo> err = Result.err("something went wrong");
+final Result<Foo> errFmt = Result.err("code %d, '%s' not found", 404, "report.txt");
 final Result<Foo> errEx = Result.err(new IllegalStateException("boom"));
 final Result<Foo> errEnum = Result.err(DomainError.INVALID_INPUT);
 
-// AnyError factories
-final AnyError a = AnyError.from("simple message");
-final AnyError b = AnyError.from("code %d not found", 404);
-final AnyError c = AnyError.from(new NumberFormatException("not a number"));
-final AnyError joined = a.join(b);        // ErrorList, messages joined with "\n"
-final AnyError alsoJoined = AnyError.joined(a, b, c);
+// From a potentially null value (Result.Ok does not allow null)
+final Foo maybeNull = null;
+final Result<Foo> fromNullable = Result.ofNullable(maybeNull, "missing foo for id %d", 42);
 
-// AnyError.fail is shorthand for Result.err(AnyError.from(...))
-final Result<Foo> failed = AnyError.fail("validation failed");
-final Result<Foo> other = AnyError.from("another error").fail();
+// Type-inference helper when Java infers Result.Ok<T> instead of Result<T>
+final Result<Foo> fromOptional = Optional.of(new Foo())
+        .map(Result::okRes) // Result<Foo>, not Result.Ok<Foo>
+        .orElseGet(() -> Result.err("not present"));
 ```
 
-`AnyError` is an open interface, making it straightforward to implement domain-specific error representations when needed. Because errors are most often formatted into log statements or HTTP response bodies, every `AnyError` provides a `.message()` method as its foundational contract.
+> **Type-inference tip:** `Result.ok(x)` returns the concrete record `Result.Ok<T>`, which lets you call `Ok`-specific methods directly—but in chained expressions like `Optional.map(Result::ok).orElseGet(() -> Result.err(...))`, Java infers `Optional<Result.Ok<T>>` and rejects the `Err`. Use `Result::okRes` (or `.res()` on any variant) to widen to `Result<T>`.
 
 #### Inspecting a Result
 
-In modern Java, pattern matching with `instanceof` is the cleanest and safest way to branch on a result—the compiler guarantees you only access `asOk.value()` or `asErr.value()` inside the matching branch:
+Pattern-match with `instanceof` to branch safely—the compiler ensures `asOk.value()` and `asErr.value()` are only reachable in their matching branch:
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#variant_inspect -->
 ```java
@@ -110,7 +99,7 @@ if (res instanceof Result.Ok<Foo> asOk) {
 }
 ```
 
-When integrating with standard Java APIs that expect `java.util.Optional`, `opt()` and `optErr()` provide zero-ceremony views of each variant:
+When interoperating with `java.util.Optional`, use `opt()` and `optErr()`:
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#optional_view -->
 ```java
@@ -124,29 +113,35 @@ resBar.optErr().ifPresent(err ->
 
 #### Transforming Results
 
-Results chain seamlessly through functional transformations. Use `map` to transform successful values, `flatMap` to chain dependent operations that each return a `Result`, and `flatRecover` to gracefully handle and recover from specific error cases:
+Chain operations with `map` (pure transform), `flatMap` (fallible transform), `withContext` (attach context to an error without touching `Ok`), `mapErr`, 2-arg `map(errFn, okFn)`, and `flatRecover`:
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#mapping_results -->
 ```java
-final Result<Foo> resFoo1 = doWork();
-final Result<Foo> resFoo2 = resFoo1.map(Foo::updateState);
-final Result<Bar> resBar = resFoo2.flatMap(foo -> doWork(foo));
-resBar.ifErr(theErr -> System.err.println(theErr.message()));
+final Result<Bar> resBar = doWork()
+        .map(Foo::updateState)
+        .flatMap(foo -> doWork(foo))
+        .withContext("while processing request");
+
+// Map errors directly, or transform both variants in one call
+final Result<String> summary = resBar
+        .mapErr(err -> err.withContext("summary"))
+        .map(err -> err, Bar::toString);
+
+// Recover with a fallback operation that can itself fail
 final Result<Bar> maybeRecovered = resBar.flatRecover(err -> {
     if (err instanceof AnyError.EnumError<?> domainErr &&
             domainErr.error().equals(DomainError.FOO_NOT_FOUND)) {
-        // try to recover
         return doWork(new Foo("Try again with good Foo"));
-    } else {
-        // Leave it as an err
-        return Result.err(err);
     }
+    return Result.err(err);
 });
 ```
 
+Cross-type conversions (`mapToInt`/`Long`/`Double`, `flatMapToInt`/`Long`/`Double`/`Void`) transition directly to specialized results without boxing—see [Specialized results](#specialized-results--intresult-longresult-doubleresult-voidresult).
+
 #### Early Returns & Escape Hatches
 
-Unlike languages like Rust that feature a native `?` try operator, Java requires an explicit mechanism to propagate errors early out of multi-step computations. A concise, idiomatic approach is to isolate the intermediate computation in a local scope block, pattern-matching both sealed variants to return errors early with `.into()` while binding the success value cleanly for subsequent steps. Because Java 17 does not yet recognize sealed-interface `if`/`else if` chains as exhaustive for definite assignment, add a defensive `else` calling `Expect.exhaustiveMatchOnSealedType(...)`:
+In multi-step methods where nested `flatMap`s get unwieldy, isolate each intermediate `Result` in a block, return early on `Err` with `.into()`, and bind the unwrapped value for the rest of the method. Because Java 17 does not treat `if`/`else if` on a sealed interface as exhaustive for definite assignment, finish with `Expect.exhaustiveMatchOnSealedType(...)`:
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#escape_hatch -->
 ```java
@@ -168,7 +163,7 @@ public static Result<Bar> demoEscapeHatch() {
 }
 ```
 
-In Java 21+, pattern-matching switch statements make this escape hatch even more concise (and the `default` branch is no longer needed):
+In Java 21+, pattern-matching `switch` makes this even tighter (and needs no `default` branch):
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#switch_expression -->
 ```java
@@ -187,22 +182,23 @@ public LongResult switchExpression() {
 }
 ```
 
-`Err.into()` (and primitive equivalents `intoInt()`, `intoLong()`, `intoDouble()`, and `intoVoid()`) allows you to adapt the expected `OK` type of an error without modifying the error itself. This makes it effortless to bubble up an intermediate failure when the enclosing method has a different success type. (Note that `.into()` is available directly on the `Result.Err` variant, such as within a pattern match; transforming an unknown `Result` variant's type still uses `map`).
+`Err.into()` (along with `intoInt()`, `intoLong()`, `intoDouble()`, and `intoVoid()`) adapts the error's expected `OK` type without changing the underlying `AnyError`.
 
 #### Side Effects & Consumption
 
-When you need to trigger side effects without interrupting a fluent pipeline, `ifOk` and `ifErr` execute consumers and return the original `Result` unmodified:
+`ifOk` and `ifErr` run side effects and return the `Result` unchanged:
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#side_effects_ifok_iferr -->
 ```java
 final Result<Foo> res = Result.ok(new Foo());
 
-res.ifOk(v -> System.out.println("Ok: " + v))
-   .ifErr(e -> System.err.println("Err: " + e.message()))
-   .map(Foo::updateState);
+final Result<Foo> updated = res
+        .ifOk(v -> System.out.println("Ok: " + v))
+        .ifErr(e -> System.err.println("Err: " + e.message()))
+        .map(Foo::updateState);
 ```
 
-To terminate a chain and handle both outcomes in a single call, `consume(errFn, okFn)` runs the appropriate side-effect, while `reduce(errFn, okFn)` collapses both branches down to a single unified return value:
+`consume(errFn, okFn)` handles both outcomes as a terminal side effect; `reduce(errFn, okFn)` collapses both branches into a single return value:
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#consume_and_reduce -->
 ```java
@@ -221,7 +217,7 @@ final Bar bar = doWork().reduce(
 
 #### Conditional Checks & Predicates
 
-`Result` supports expressive filtering and predicate tests. Use `filter` (which yields true if not an `Ok`, or if the predicate passes) or `isOkAnd` (which requires both success and a passing predicate). Complementary methods exist for errors:
+`filter` returns `true` for `Err` or a matching `Ok` (`||` semantics), while `isOkAnd` requires both `Ok` and a matching predicate (`&&` semantics). `filterErr` and `isErrAnd` mirror them on the error side:
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#predicates -->
 ```java
@@ -243,7 +239,7 @@ final boolean errAndMatches = err.isErrAnd(
 
 #### Recovery & Conditional Invalidation
 
-To convert errors back into usable success values when certain conditions match, use `recoverIf`. Conversely, use `failIf`, `failIfMsg`, or `failIfEx` to invalidate an otherwise successful result that fails business assertions:
+`recoverIf(predicate, err -> okVal)` turns a matching error directly into a pure `OK` value; when the fallback can itself fail, use `flatRecover(err -> Result<OK>)` instead (the same distinction as `map` vs `flatMap`):
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#recover_if -->
 ```java
@@ -253,7 +249,7 @@ final IntResult recovered = IntResult.err("parse failed")
             e -> 0);
 ```
 
-`failIf` / `failIfMsg` / `failIfEx` do the reverse: turn an `Ok` into an `Err` when a predicate matches:
+`failIf` / `failIfMsg` / `failIfEx` do the reverse—turning an `Ok` into an `Err` when a predicate matches:
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#fail_if -->
 ```java
@@ -263,32 +259,9 @@ final Result<Foo> checked = Result.ok(new Foo("hello"))
             foo -> AnyError.from("validation failed"));
 ```
 
-#### Aggregating Results with `Result.batch()`
+#### Stream Companions: `Result.Oks` and `Result.Errs`
 
-When processing multiple items in a stream or collection, fail-fast behavior is often undesirable—you usually want to collect all successes and report every failure. Collecting into a `ResultBatch` preserves all successes alongside all encountered errors:
-
-<!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#result_batch -->
-```java
-final List<Result<Foo>> results = List.of(
-        Result.ok(new Foo("A")),
-        Result.err("boom"),
-        Result.ok(new Foo("B")),
-        Result.err("bang")
-);
-
-final ResultBatch<Foo> batch = results.stream().collect(Result.batch());
-// batch.errors() ==> ["boom", "bang"]
-// batch.oks() ==> [fooA, fooB]
-
-final Result<List<Foo>> folded = batch.fold();
-// folded -> Err(joined errors) because there were errors
-```
-
-#### Stream Companions: `Result.Errs` and `Result.Oks`
-
-When working inside Java streams, repeatedly writing lambdas of the form `res -> res.map(...)` adds syntactic noise. The companion classes `Result.Errs` and `Result.Oks` provide higher-order functions designed specifically for readable stream operations.
-
-To unwrap a stream of `Result<T>` into a stream of `T` (or `AnyError`) safely in a single step—without separate filter/unwrap stages—pair Java's `Stream::mapMulti` with `Oks.extract()` / `Oks.extractOr(...)` (or `Errs.extract()` / `Errs.extractOr(...)`):
+Inside Java streams, `Result.Oks` and `Result.Errs` remove repetitive `res -> res.map(...)` wrappers. To filter and unwrap a `Stream<Result<T>>` in one step (optionally logging or handling each dropped element), pair `Stream::mapMulti` with `Oks.extract()` / `Oks.extractOr(...)` or `Errs.extract()` / `Errs.extractOr(...)`:
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#filter_map_with_side_effects -->
 ```java
@@ -308,7 +281,7 @@ final List<AnyError> errors = randomResults().stream()
         .toList();
 ```
 
-Combining `Oks` and `Errs` helpers lets you transform, validate, handle errors, and unwrap in one fluent pipeline:
+Combining `Oks` and `Errs` helpers keeps transform, validation, error enrichment, and extraction in one pipeline:
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#result_errs_oks -->
 ```java
@@ -332,45 +305,38 @@ final List<Foo> validFoos = Stream.of(result1, result2)
         .toList();
 ```
 
-The primitive result companions (`IntResult.Oks`, `LongResult.Oks`, `DoubleResult.Oks`) provide matching `extract()` and `extractOr(...)` helpers for `mapMultiToInt`, `mapMultiToLong`, and `mapMultiToDouble` so streams stay unboxed end to end.
-
-**TODO** — `flatRecover` vs `recoverIf`: the idiomatic distinction between the two isn't fully settled yet. Write a comparison example (recover a known error vs. transform an error into a new ok value).
+Primitive companions (`IntResult.Oks`, `LongResult.Oks`, `DoubleResult.Oks`) provide matching `extract()` / `extractOr(...)` helpers for `mapMultiToInt`, `mapMultiToLong`, and `mapMultiToDouble` so streams stay unboxed end to end. To collect *all* successes and errors instead of discarding one side, see [`ResultBatch`](#resultbatchok).
 
 ---
 
-### Tool: `Try`
+### `Try`
 
-**How it improves your code.** `Try` converts exception-throwing code into `Result`s. It is the on-ramp for legacy or JDK APIs that throw, and it is essential inside streams, where Java does not permit checked exceptions in lambdas. `Try` catches `Exception` (not `Throwable`, which usually signals something fatal) and wraps it in an `AnyError.ExceptionError`.
-
-**Usage**
-
-Note the following examples use number parsing.  This is only for demo purposes.  You should prefer the Results class, which redefines these methods, replacing throws statements with return statements.
+`Try` bridges exception-throwing APIs into `Result`s, which is especially helpful inside streams where checked exceptions aren't allowed in lambdas. It catches `Exception` (not `Error`/`Throwable`) and wraps it in an `AnyError.ExceptionError`:
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#try_usage -->
 ```java
-final Result<Integer> parsed = Try.toGet(
-        () -> Integer.parseInt("42"));   // Ok(42)
-final Result<Integer> bad = Try.toGet(
-        () -> Integer.parseInt("zzz"));  // Err
+// Execute a throwing supplier -> Result<T>
+final Result<String> contents = Try.toGet(() -> Files.readString(configPath));
 final Result<Bar> maybeBar = Try.toGet(resource::readFoo)
         .map(Foo::safeBarGenerate);
 
-// Primitive supplier
-final IntResult parsedInt = Try.toGetInt(
-        () -> Integer.parseInt("42"));
-
-// Runnable that might throw -> VoidResult
+// Execute a throwing runnable -> VoidResult
 final VoidResult maybeFlushed = Try.to(resource::flush);
 
-// In streams
-final List<String> numbers = List.of("1", "2", "zzz", "4");
+// Wrap a throwing function for use in streams or flatMap
+final List<String> rawUris = List.of("https://javafn.org", "not a uri", "https://example.com");
+final ResultBatch<URI> uris = rawUris.stream()
+        .map(Try.toMap(URI::create))
+        .collect(Result.batch());
 
-final IntResultBatch results = numbers.stream()
-    .map(Try.toMapToInt(Integer::parseInt))
-    .collect(IntResult.batch());
+// Primitive variants avoid boxing
+final List<Path> files = List.of(configPath);
+final LongResultBatch sizes = files.stream()
+        .map(Try.toMapToLong(Files::size))
+        .collect(LongResult.batch());
 ```
 
-`toUse(ThrowingConsumer)` is the stream-friendly form of `to(ThrowingRunnable)`; it returns a function rather than executing immediately:
+`Try.toUse(ThrowingConsumer)` is the stream-friendly counterpart to `Try.to(ThrowingRunnable)`:
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#try_to_use -->
 ```java
@@ -382,15 +348,22 @@ final long failedCloses =
         .count();
 ```
 
-**TODO** — `Try` cannot let you select which exception types to catch. Document the recommended workaround (catch `Exception`, then inspect `except()` / pattern-match on the wrapped exception). Show a worked example of filtering `Try` results by exception type.
+Full `Try` method family:
 
-**TODO** — verify exact naming: `toGet`, `toMap`, `toUse`, `to`, and the primitive variants. Cross-check against the production codebase.
+| Form | Object | Primitive / Void variants |
+|------|--------|---------------------------|
+| Immediate supplier | `Try.toGet(supplier)` → `Result<T>` | `toGetInt`, `toGetLong`, `toGetDouble` |
+| Immediate runnable | `Try.to(runnable)` → `VoidResult` | — |
+| Stream consumer | `Try.toUse(consumer)` → `Function<T, VoidResult>` | — |
+| Stream mapper | `Try.toMap(fn)` → `Function<I, Result<O>>` | `toMapToInt`/`Long`/`Double`, `toMapFromInt`/`Long`/`Double` |
+
+Because `Try` catches any `Exception`, if you need to handle or recover from specific exception types, inspect the caught exception via `flatRecover`/`recoverIf` (checking `err instanceof AnyError.ExceptionError<?> x && x.error() instanceof ...`).
 
 ---
 
-### Tool: `Results`
+### `Results`
 
-Methods in this class are alternatives to exception throwing variants.  Unlike the Try class, which _catches_ thrown errors, these methods have been rewritten to _not_ throw and natively return an appropariate Result.
+Unlike `Try`, which catches thrown exceptions, `Results` reimplements common JDK parsing and null-checking helpers to return `Result` directly—avoiding the cost of throwing and building stack traces on bad input:
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#results_helpers -->
 ```java
@@ -409,88 +382,37 @@ final Result<Integer> badDI = Results.decodeInt("zzz");
 final Result<Long> badDL = Results.decodeLong("zzz");
 ```
 
----
-
-### Tool: `Either<L, R>`
-
-**How it improves your code.** `Either` is a semantics-neutral sum type — "left or right, both equally valid." Use it when neither side is an error (for example, a distance expressed in kilometers or inches). It is nearly a mirror of `Result`: `Left`/`Right` instead of `Err`/`Ok`, with `mapLeft`, `mapRight`, `reduce`, `swap`, and `Lefts`/`Rights` stream companions.
-
-<!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#either_usage -->
-```java
-// An export job runs either at a specific instant or on a recurring weekday.
-// Both alternatives are equally valid — this is a sum type, not error handling.
-final Either<Instant, DayOfWeek> schedule = Either.right(DayOfWeek.WEDNESDAY);
-
-// Compute the next run time regardless of which alternative we have.
-final Instant now = Instant.now();
-final Instant nextRun = schedule.reduce(
-    instant -> instant.isAfter(now) ? instant : now.plusSeconds(86_400),
-    day -> LocalDate.now()
-        .with(TemporalAdjusters.nextOrSame(day))
-        .atStartOfDay()
-        .toInstant(java.time.ZoneOffset.UTC)
-);
-
-// Pattern match to describe the schedule
-final String description;
-if (schedule instanceof Either.Left<Instant, DayOfWeek> left) {
-    final Instant instant = left.value();
-    description = "One-time export at " + instant;
-} else if (schedule instanceof Either.Right<Instant, DayOfWeek> right) {
-    final DayOfWeek dayOfWeek = right.value();
-    description = "Recurring export on " + dayOfWeek;
-} else {
-    throw new IllegalStateException("Not possible, but required until Java21+");
-}
-System.out.println(description);
-
-// Same thing with a reduce
-final String sameDescription = schedule.reduce(
-        instant -> "One-time export at " + instant,
-        dayOfWeek -> "Recurring export on " + dayOfWeek);
-System.out.println(sameDescription);
-
-// Side effect: log the schedule details, returning the Either unmodified
-schedule.use(
-    instant -> System.out.println("Scheduled at: " + instant),
-    day -> System.out.println("Recurring on: " + day)
-);
-
-```
-
-`Either` is not heavily documented; the `Result` documentation applies almost verbatim (Left ≈ Err, Right ≈ Ok).
-
-**TODO** — confirm any behavioral differences between `Either` and `Result` beyond naming (e.g. `of(...)`, `toRightIf`/`toLeftIf`, `swap`).
+Also includes `requireNonNull(val, variableName)`, radix and `CharSequence` slice overloads of `parseInt`/`parseLong`, and `parseUnsignedInt`/`parseUnsignedLong`.
 
 ---
 
-### Tool: `ResultBatch<OK>`
+### `ResultBatch<OK>`
 
-**How it improves your code.** `ResultBatch` is a product type (it holds both errors and successes at once), unlike the sum-type `Result`. It is produced by `Result.batch()` (or the primitive equivalents) and lets you "validate everything and report every failure" instead of stopping at the first error.
+A `ResultBatch` is a product type holding *both* `errors()` and `oks()` collected from a homogeneous stream via `Result.batch()`. Use it when you want to report every failure rather than stopping at the first:
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#result_batch_from_parts -->
 ```java
-// Validate multiple path parts, collecting every error before deciding success.
-final String path = "/home/user/Documents/report.txt";
-final List<String> parts = List.of(path.split(
+// Validate multiple path segments, collecting every error before deciding success.
+final String relativePath = "home/user/Documents/report.txt";
+final List<String> parts = List.of(relativePath.split(
         Pattern.quote(File.separator)));
 
 final Result<Path> validated = parts.stream()
     .map(Result::ok)
     .map(Oks.failIf(
             String::isBlank,
-            err -> AnyError.from("path part must not be blank")))
+            part -> AnyError.from("path part must not be blank")))
     .map(Oks.failIf(
         part -> part.contains(".."),
-        err -> AnyError.from("path part cannot contain '..'")))
+        part -> AnyError.from("path part cannot contain '..'")))
     // ...
     .collect(Result.batch())
     .reduce((errs, oks) -> errs.isEmpty()
-        ? Result.ok(Path.of(path))
+        ? Result.ok(Path.of(relativePath))
         : AnyError.joined(errs).fail());
 ```
 
-Group tasks in a transaction and only commit if no errors occurred.
+Inspect `hasErrors()` (or `isOnlyOks()`, `isOnlyErrors()`, `hasBoth()`, `hasOks()`) to decide between transactional rollback and partial success:
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#result_batch_job_pattern -->
 ```java
@@ -521,7 +443,7 @@ batch.errors().forEach(err ->
         System.err.println("Error: " + err.message()));
 ```
 
-Calling `reduce` on a batch allows you to operate on both successes and failures.  Calling `fold` will turn the batch into a result, and reduce will take two separate lambdas, one for success and one for failure.
+`batch.reduce((errs, oks) -> ...)` handles both lists in a single `BiFunction`, whereas `batch.fold()` converts the batch into a `Result<List<OK>>` (joining all errors if any failed) so you can finish with `Result.reduce(errFn, okFn)`:
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#result_batch_http_response -->
 ```java
@@ -539,16 +461,15 @@ final HttpResponse response = getClientFoos().stream()
                 oks -> new HttpResponse().code(200).entity(oks));
 ```
 
-
-`ResultBatch` also offers `mapErrs`, `mapOks`, `append`, and `size()`.
+`ResultBatch` also provides `empty()`, `of(...)`, `append`, `map(errFn, okFn)`, `mapErrs`, `mapOks`, `consume`, and `size()`. Primitive batches (`IntResultBatch`, `LongResultBatch`, `DoubleResultBatch`) store unboxed arrays (`int[]`/`long[]`/`double[]`, folding to `Result<int[]>` etc. and supporting `mapOksToObjs`), and `VoidResultBatch` tracks `okCount` and folds to `VoidResult`.
 
 ---
 
-### Tool: `ResultFold`
+### `ResultFold`
 
-**How it improves your code.** While `ResultBatch` aggregates a homogeneous stream of `Result<T>` values, parsing or validating an object typically produces several *heterogeneous* results—mixing `Result<T>`, `IntResult`, `LongResult`, `DoubleResult`, and `VoidResult`. Chaining them with `flatMap` stops at the first failure, forcing callers to fix one error at a time.
+While `ResultBatch` aggregates a homogeneous stream of `Result<T>` values, parsing or validating an object typically produces several *heterogeneous* results—mixing `Result<T>`, `IntResult`, `LongResult`, `DoubleResult`, and `VoidResult`. Chaining them with `flatMap` stops at the first failure, forcing callers to fix one error at a time.
 
-`ResultFold` lets you validate every field up front and report all errors together while keeping primitive results unboxed and avoiding unsafe extraction. Register each result with `fold.add(...)` to receive a typed slot (`Slot<T>`, `IntSlot`, `LongSlot`, `DoubleSlot`; `VoidResult` returns `void`). Calling `fold.finish()` seals the fold and returns `Result<ResultFold.AllOk>`—either an `Err` containing all accumulated errors, or an `Ok` carrying an `AllOk` witness token that unlocks every slot via `oks.get(slot)`:
+`ResultFold` collects every field's error up front while keeping primitive results unboxed and avoiding unsafe extraction. Register each result with `fold.add(...)` to receive a typed slot (`Slot<T>`, `IntSlot`, `LongSlot`, `DoubleSlot`; `VoidResult` returns `void`). Calling `fold.finish()` seals the fold and returns `Result<ResultFold.AllOk>`—either an `Err` containing all accumulated errors, or an `Ok` carrying an `AllOk` witness token that unlocks every slot via `oks.get(slot)`:
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#result_fold_from_map -->
 ```java
@@ -604,44 +525,49 @@ public record UserProfile(
 }
 ```
 
-Because `finish()` returns a regular `Result<ResultFold.AllOk>`, you can chain `.map(oks -> ...)` to build the target object, `.flatMap(oks -> ...)` for cross-field validation that can itself fail, or pattern-match it directly as an escape hatch.
+Because `finish()` returns a regular `Result<ResultFold.AllOk>`, you can chain `.map(oks -> ...)` to construct the target object, `.flatMap(oks -> ...)` for cross-field validation that can itself fail, or pattern-match it directly as an escape hatch.
 
 ---
 
-### Tool: Specialized results — `IntResult`, `LongResult`, `DoubleResult`, `VoidResult`
+### Specialized results — `IntResult`, `LongResult`, `DoubleResult`, `VoidResult`
 
-**How it improves your code.** The primary class is `Result<OK>` (documented above). The specialized variants are primitive-specialized copies that avoid boxing when your value is `int`, `long`, `double`, or `void`:
+Primitive-specialized counterparts to `Result<OK>` avoid boxing when the success value is `int`, `long`, `double`, or absent (`void`):
 
-| Primary | Specialized | OK type | `Ok.value()` returns | `opt()` returns |
-|---------|-------------|---------|----------------------|-----------------|
-| `Result<OK>` | `IntResult` | `int` | `int` | `OptionalInt` |
-| `Result<OK>` | `LongResult` | `long` | `long` | `OptionalLong` |
-| `Result<OK>` | `DoubleResult` | `double` | `double` | `OptionalDouble` |
-| `Result<OK>` | `VoidResult` | (none) | — | — |
+| Primary | Specialized | OK type | `Ok.value()` | `opt()` | `boxed()` |
+|---------|-------------|---------|--------------|---------|-----------|
+| `Result<OK>` | `IntResult` | `int` | `int` | `OptionalInt` | `Result<Integer>` |
+| `Result<OK>` | `LongResult` | `long` | `long` | `OptionalLong` | `Result<Long>` |
+| `Result<OK>` | `DoubleResult` | `double` | `double` | `OptionalDouble` | `Result<Double>` |
+| `Result<OK>` | `VoidResult` | (none) | — | — | `Result<VoidResult.Unit>` |
 
-Each has `ok(...)`, `err(...)`, `map(...)`, `mapErr(...)`, `flatMap(...)`, `flatRecover(...)`, `ifOk(...)`, `ifErr(...)`, `reduce(...)`, `consume(...)`, plus `boxed()` (back to `Result<boxed>`) and `mapToObj(...)` (to an object `Result`). `IntResult` also has `mapToLong` / `mapToDouble` / `mapToInt`; `LongResult`/`DoubleResult` have the analogous conversions.
+Each exposes the same core operations (`ok`, `err`, `map`, `mapErr`, `flatMap`, `flatRecover`, `recoverIf`, `failIf`, `withContext`, `ifOk`, `ifErr`, `reduce`, `consume`, `batch()`), plus cross-type conversions without boxing:
+
+| Source | Pure (`map*`) | Fallible (`flatMap*`) |
+|--------|---------------|-----------------------|
+| `Result<T>` | `map`, `mapToInt`, `mapToLong`, `mapToDouble` | `flatMap`, `flatMapToInt`, `flatMapToLong`, `flatMapToDouble`, `flatMapToVoid` |
+| `IntResult` | `map`, `mapToObj`, `mapToLong`, `mapToDouble` | `flatMap`, `flatMapToObj`, `flatMapToLong`, `flatMapToDouble`, `flatMapToVoid` |
+| `LongResult` | `map`, `mapToObj`, `mapToInt`, `mapToDouble` | `flatMap`, `flatMapToObj`, `flatMapToInt`, `flatMapToDouble`, `flatMapToVoid` |
+| `DoubleResult` | `map`, `mapToObj`, `mapToInt`, `mapToLong` | `flatMap`, `flatMapToObj`, `flatMapToInt`, `flatMapToLong`, `flatMapToVoid` |
+| `VoidResult` | `map(Supplier)`, `mapToInt`, `mapToLong`, `mapToDouble` | `flatMap`, `flatMapToObj`, `flatMapToInt`, `flatMapToLong`, `flatMapToDouble` |
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#int_result -->
 ```java
 final IntResult r = IntResult.ok(7);
 
-// primitive-aware mapping (no boxing)
+// Primitive-aware mapping and cross-type conversion (no boxing)
 final IntResult doubled = r.map(i -> i * 2);
+final LongResult widened = doubled.mapToLong(i -> i * 1_000L);
+final Result<String> formatted = widened.mapToObj(l -> "ms=" + l);
 
-// convert back to object Result
+// Box back to Result<Integer> when needed
 final Result<Integer> boxed = r.boxed();
-final Result<String> asObj = r.mapToObj(i -> "num=" + i);
 
-// Err conversions preserve the error
+// Err conversions preserve the error across specialized result types
 final IntResult.Err err = IntResult.err("bad");
 final LongResult longErr = err.intoLong();
-if (!(longErr instanceof LongResult.Err asErr
-        && "bad".equals(asErr.value().message()))) {
-    throw new AssertionError();
-}
 ```
 
-`VoidResult` has no value on success.  You could think of it as an Optional<AnyError>, where empty indicates success.  Using a Result provides semantics that Optional doesn't, i.e., you don't need to look at documentation to understand what the return type means.
+`VoidResult` carries no value on success—essentially a self-documenting alternative to `Optional<AnyError>` where success vs. failure is explicit in the type:
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#void_result -->
 ```java
@@ -660,46 +586,44 @@ final VoidResult checked = resResourceClose
             () -> AnyError.from("Close should have deleted the file"));
 ```
 
-Each specialized result has its own `Errs`/`Oks` companions (`IntResult.Errs`, `IntResult.Oks`, …), typed to the primitive functional interfaces (`IntPredicate`, `IntConsumer`, `IntUnaryOperator`, …).
-
-**TODO** — document the `mapToInt`/`mapToLong`/`mapToDouble` conversion matrix fully.
+Each specialized result has its own `Oks` and `Errs` stream companions (`IntResult.Oks`, `IntResult.Errs`, …) typed to primitive functional interfaces (`IntPredicate`, `IntConsumer`, `IntUnaryOperator`, …).
 
 ---
 
-### Tool: `AnyError`
+### `AnyError`
 
-**How it improves your code.** Every `Result` carries an `AnyError`, never a raw exception. This means the error value is inspectable and composable without reaching into stack traces. Implementations:
+Every `Result.Err` carries an `AnyError` instead of adding a second generic error parameter to `Result`. Avoiding `<OK, ERR>` keeps signatures compatible across layers (you never have to synthesize a fake exception stack trace just to return a string message from an API expecting `Exception`). `AnyError` is an open interface, so libraries can define custom domain error types alongside the built-in implementations:
 
-Errors can be reported in many forms.  Exceptions are the traditional error reporting mechanism.  Others are domain specific, for example, an HTTP library might package a response with a status code.  Often, a message is written to a log and a sentinal (null) value returned.  Instead of adding another generic parameter to Result for the error type, resulting in less compatible APIs (e.g., I was given a string error message, but I'm supposed to return an Exception error; but it doesn't make sense to build a stack trace just to report this error).  Therefore we package the error into an AnyError interface.  This interface is available for overriding, so your library could define their own domain specific types.  The default implementations cover most common errors:
-
-* `StringError` — a plain message (supports `String.format`-style args).
+* `StringError` — a plain or `String.format`-formatted message.
 * `ExceptionError<E>` — wraps a caught `Exception`.
-* `EnumError<E>` — wraps an enum constant.
-* `ErrorList` — joins multiple `AnyError`s, messages separated by `\n`.
+* `EnumError<E>` — wraps an enum constant (`message()` returns `error.name()`).
+* `ErrorWithContext` — attaches a context prefix to an underlying `AnyError` (created via `withContext(...)`).
+* `ErrorList` — joins multiple `AnyError`s, separating their messages with `\n`.
 
-The only required method is `message()`.  For a `StringError`, the message is simply the formatted string.  For an `ExceptionError`, it is the result of calling `getMessage()` on the exception.  For the `EnumError`, it is the name of the enum constant.  For ErrorList, it calls `message()` on each contained message and joins them with a newline.
+Every `AnyError` implements `message()`, and `Err` records expose `.message()`, `.except()`, `.exceptUnchecked()`, and `.join(...)` directly so you rarely need `.value()` just to format or combine an error. *(Note: `ExceptionError.message()` currently renders the exception's stack trace; API refinements around `AnyError` error lists and exception extraction are planned.)*
 
-Note that we do not implement a `Throwable`Error.  This is because instances of `Throwable` are supposed to represent critical errors that should typically bring the JVM down, for example, an `OutOfMemoryError`.  It is unfortunate that some code will abuse the `Throwable` class, and if you need to support reporting a Throwable, you have two options.  Either create a new RuntimeException wrapping the non-critical Throwable, or define your own AnyError modeled after the `ExceptionError<E>`.
-
-Typically you wouldn't operate on AnyErrors directly, so the following examples are somewhat contrived, but they illustrate the functionality available.
+There is intentionally no `Throwable` error wrapper: non-`Exception` `Throwable` subclasses (`Error`, e.g., `OutOfMemoryError`) represent fatal JVM failures that should not be swallowed into normal control flow. If a third-party library misuses `Throwable`, either wrap it in a `RuntimeException` or implement a custom `AnyError`.
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#any_error -->
 ```java
-// From a string
+// From a string (plain or formatted)
 final AnyError a = AnyError.from("something went wrong");
 final AnyError b = AnyError.from("code %d, '%s' not found",
         404, "client_requested_file");
 
-// From an exception
+// From an exception or enum
 final AnyError c = AnyError.from(new NumberFormatException("not a number"));
+final AnyError d = AnyError.from(DomainError.INVALID_INPUT);
 
-// Join several errors into one
-final AnyError combined = a.join(b).join(c);
+// Add context or join several errors into one
+final AnyError contextual = b.withContext("while fetching report");
+final AnyError combined = a.join(contextual).join(c);
 final String msg = combined.message();
 
-// Turn any AnyError into an Err Result
+// Turn any AnyError into an Err Result (also failInt/failLong/failDouble/failVoid)
 final Result<String> fail = a.fail();
 
+// Inspect specific error implementations when needed
 if (c instanceof AnyError.ExceptionError<?> x) {
     x.error().printStackTrace();
 } else if (c instanceof AnyError.EnumError<?> e
@@ -708,189 +632,292 @@ if (c instanceof AnyError.ExceptionError<?> x) {
 } else {
     System.err.println(c.message());
 }
-// Only possible with Java21+ or 17 with preview-enabled
-switch (c) {
-    case AnyError.ExceptionError<?> x -> x.error().printStackTrace();
-    case AnyError.EnumError<?> e -> {
-        if (e.error() instanceof DomainError de) {
-            de.doDomainSpecificLogging();
-        } else {
-            System.err.println(e.message());
-        }
-    }
-    default -> System.err.println(c.message());
+```
+
+`except()` (checked `Exception`) and `exceptUnchecked()` (`RuntimeException`) bridge back to throwing code when crossing into an exception-based boundary.
+
+---
+
+### `Either<L, R>`
+
+`Either` is a semantics-neutral sum type—"left or right, both equally valid." Use it when neither side is an error (for example, a schedule expressed as either a one-time `Instant` or a recurring `DayOfWeek`). It mirrors `Result` closely (`Left`/`Right` instead of `Err`/`Ok`), with `mapLeft`, `mapRight`, `reduce`, `swap`, and `Lefts`/`Rights` stream companions:
+
+<!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#either_usage -->
+```java
+// An export job runs either at a specific instant or on a recurring weekday.
+// Both alternatives are equally valid — this is a sum type, not error handling.
+final Either<Instant, DayOfWeek> schedule = Either.right(DayOfWeek.WEDNESDAY);
+
+// Compute the next run time regardless of which alternative we have.
+final Instant now = Instant.now();
+final Instant nextRun = schedule.reduce(
+    instant -> instant.isAfter(now) ? instant : now.plusSeconds(86_400),
+    day -> LocalDate.now()
+        .with(TemporalAdjusters.nextOrSame(day))
+        .atStartOfDay()
+        .toInstant(java.time.ZoneOffset.UTC)
+);
+
+// Pattern match to describe the schedule
+final String description;
+if (schedule instanceof Either.Left<Instant, DayOfWeek> left) {
+    final Instant instant = left.value();
+    description = "One-time export at " + instant;
+} else if (schedule instanceof Either.Right<Instant, DayOfWeek> right) {
+    final DayOfWeek dayOfWeek = right.value();
+    description = "Recurring export on " + dayOfWeek;
+} else {
+    throw new IllegalStateException("Not possible, but required until Java21+");
 }
-/* // Only possible with Java21+
-switch (c) {
-    case AnyError.ExceptionError<?> x -> x.error().printStackTrace();
-    case AnyError.EnumError<?> e when e.error() instanceof DomainError de ->
-            de.doDomainSpecificLogging();
-    default -> System.err.println(c.message());
-}
-*/
+System.out.println(description);
+
+// Same thing with a reduce
+final String sameDescription = schedule.reduce(
+        instant -> "One-time export at " + instant,
+        dayOfWeek -> "Recurring export on " + dayOfWeek);
+System.out.println(sameDescription);
+
+// Side effect: log the schedule details, returning the Either unmodified
+schedule.use(
+    instant -> System.out.println("Scheduled at: " + instant),
+    day -> System.out.println("Recurring on: " + day)
+);
+
 ```
 
-`except()` is the bridge back to throwable code — useful with `Try`, where the error is guaranteed to be an `ExceptionError` but that cannot be expressed in the type system.
+`Either` follows the same conventions as `Result` (`Left` ≈ `Err`, `Right` ≈ `Ok`).
 
 ---
 
-## Project: `javafn-tuples`
+## `javafn-tuples`
 
-### Why
-
-Tuples were extracted from core `javafn` because they solve a different problem: readable, immutable data carriers for stream pipelines. Instead of creating a one-off record or a parallel array every time you need to pass two or three related values through a stream, you use a `Pair`, `Trio`, or `Quad`. They are code-generated, so primitive-specialized variants exist for every common combination of `int`/`long`/`double`/object elements.
+Immutable, strongly-typed data carriers (`org.javafn.tuples`) for stream pipelines—letting you pass two, three, or four related values through a pipeline without inventing one-off records or parallel arrays. All tuple types are code-generated Java `record`s, with primitive specializations across `int`, `long`, `double`, and object elements.
 
 ---
 
-### Tool: `Pair`, `Trio`, `Quad`
+### `Pair`, `Trio`, `Quad`
 
-**How it improves your code.** `Pair<V1, V2>` is the primary documented tuple; `Trio` and `Quad` are the same shape with three and four elements. Records are immutable, and every "mutation" returns a new instance.
+`Pair<V1, V2>` is the primary tuple; `Trio<V1, V2, V3>` and `Quad<V1, V2, V3, V4>` follow the same shape with three and four elements. Tuples are immutable records—every wither or transform returns a new instance, and every `mapN` accepts either a single-slot function or an all-slots function so you can reference the other elements while updating one:
 
+<!-- snips: ../../javafn-tuples/src/test/java/org/javafn/examples/ExamplesMain.java#tuple_pair_basics -->
 ```java
-import org.javafn.tuples.Pair;
-import org.javafn.tuples.Pairs;
+final Pair<UUID, Student> entry = Pair.of(studentId, new Student("Ada Lovelace", "Mathematics", 3.95));
 
-Pair<Integer, String> pair = Pair.of(42, "answer");
+// Record accessors
+final UUID    id      = entry.v1();
+final Student student = entry.v2();
 
-Integer first  = pair.v1();   // 42
-String  second = pair.v2();   // "answer"
+// Immutable "withers" return a new Pair (and can change a slot's type)
+final Pair<UUID, Student>   changedMajor = entry.v2(student.withMajor("Computer Science"));
+final Pair<String, Student> byRegistrar  = entry.v1("REG-2026-0042");
 
-// "Setters" return a new pair
-Pair<Integer, String> updated = pair.v1(43);   // Pair.of(43, "answer")
+// Predicates over all slots or a single slot
+final boolean onDeansList = entry.matches((uid, s) -> activeIds.contains(uid) && s.gpa() >= 3.5);
+final boolean isActive    = entry.matches1(activeIds::contains);
+final boolean honorsGpa   = entry.matches2(s -> s.gpa() >= 3.5);
 
-// Predicates
-boolean both    = pair.matches((i, s) -> i == 42 && s.equals("answer"));
-boolean firstOk = pair.matches1(i -> i == 42);
-boolean secondOk= pair.matches2(s -> s.equals("answer"));
+// Side effects: peek returns this; consume returns void
+entry.peek((uid, s) -> auditAccess(uid, s.name()))
+     .peek1(uid -> System.out.println("Student ID: " + uid))
+     .peek2(s -> System.out.println("Name: " + s.name()))
+     .consume(roster::put);
 
-// Side effects (peek returns this; consume returns void)
-pair.peek((i, s) -> System.out.println(i + " = " + s));
-pair.peek1(i -> System.out.println("first: " + i));
-pair.peek2(s -> System.out.println("second: " + s));
-pair.consume((i, s) -> { /* ... */ });
+// Mapping: collapse all slots, or transform one slot (with or without seeing the other)
+final String label = entry.map((uid, s) -> s.name() + " (" + uid + ")");
+final Pair<String, Student> shortId = entry.map1(uid -> uid.toString().substring(0, 8));
+final Pair<UUID, String> directoryLine = entry.map2((uid, s) ->
+        "%s [%s] — %s".formatted(s.name(), s.major(), uid.toString().substring(0, 8)));
 
-// Mapping
-String combined  = pair.map((i, s) -> i + " " + s);
-Pair<Integer, String> mapped1 = pair.map1(i -> i * 2, (i, s) -> s);
-Pair<Integer, String> mapped2 = pair.map2(s -> s + "!", (i, s) -> i);
-
-// Promote to Trio
-Trio<Integer, String, Boolean> trio = pair.toTrio(true);
+// Promote to a Trio with a value or a BiFunction
+final Trio<UUID, Student, Term>     enrolled  = entry.toTrio(Term.FALL_2026);
+final Trio<UUID, Student, Standing> evaluated = entry.toTrio((uid, s) -> evaluateStanding(uid, s));
 ```
 
-**Companion `Pairs`** — static helpers that return functions, for streams:
+Stream companions (`Pairs`, `Trios`, `Quads`) lift every instance operation (`matches*`, `peek*`, `consume`, `map*`, `toTrio`, `toQuad`) into higher-order functions so pipelines stay concise and let you name the destructured elements instead of writing `pair -> pair.map(...)`:
 
+<!-- snips: ../../javafn-tuples/src/test/java/org/javafn/examples/ExamplesMain.java#tuple_pair_pipeline -->
 ```java
-stream.of(pair1, pair2)
-    .map(Pairs.map((i, s) -> i + s.length()))
-    .filter(Pairs.matches1(i -> i > 0))
-    .peek(Pairs.peek((i, s) -> System.out.println(i)))
-    .forEach(System.out::println);
+// Carry a config key alongside its optional override through a stream pipeline
+final List<String> xmlParams = keys.stream()
+        .map(key -> Pair.of(key, lookupOverride(key)))
+        .filter(Pairs.matches2(Optional::isPresent))
+        .map(Pairs.map2(Optional::get))
+        .map(Pairs.map((key, val) -> renderXmlParam(key.name(), val)))
+        .toList();
+
+// Two-argument map2 lets you compute the new v2 while still referencing v1
+final Map<String, String> resolved = keys.stream()
+        .map(key -> Pair.of(key, lookupOverride(key).orElse("default")))
+        .map(Pairs.map2((key, val) -> key.flag() ? "true" : val))
+        .map(Pairs.map1(ConfigKey::name))
+        .collect(Pair.toMap());
 ```
 
-`Trio`/`Quad` and their companions `Trios`/`Quads` add `matches1`/`matches2`/`matches3`, `peek1`/`peek2`/`peek3`, `map1`/`map2`/`map3`, etc.
+`Pair` also interoperates directly with `Map` via `Pair.from(Map.Entry)`, the `Pair.toMap()` collector, and `Pairs.consume(BiConsumer)`:
 
-**TODO** — the docs say `Trio` and `Quad` "are not documented so we don't run the risk of them getting out of sync." Decide whether to expand their docs or keep the `Pair`-only policy.
+<!-- snips: ../../javafn-tuples/src/test/java/org/javafn/examples/ExamplesMain.java#tuple_pair_map_interop -->
+```java
+// Convert Map entries into Pairs so filters/transforms use named parameters, then collect back
+final Map<UUID, Standing> honorsStanding = roster.entrySet().stream()
+        .map(Pair::from)
+        .filter(Pairs.matches2(s -> s.gpa() >= 3.5))
+        .map(Pairs.map2((id, student) -> evaluateStanding(id, student)))
+        .collect(Pair.toMap());
+
+// Or consume Pairs directly into an existing Map or sink
+transfers.forEach(Pairs.consume(activeRoster::put));
+```
+
+`Trio`/`Quad` and `Trios`/`Quads` extend the same pattern to `matches3`/`matches4`, `peek3`/`peek4`, `map3`/`map4`, and arity promotion (`Pairs.toTrio`, `Trios.toQuad`):
+
+<!-- snips: ../../javafn-tuples/src/test/java/org/javafn/examples/ExamplesMain.java#tuple_trio_quad_pipeline -->
+```java
+// Grow a Pair -> Trio -> Quad as each pipeline stage attaches context, then collapse back to a Pair
+final Map<UUID, SeatAssignment> seats = roster.entrySet().stream()
+        .map(Pair::from)
+        .map(Pairs.toTrio(seminar))                                                    // (id, student, course)
+        .filter(Trios.matches((id, student, course) -> student.gpa() >= course.minGpa()))
+        .map(Trios.toQuad((id, student, course) -> assignRoom(course, term)))          // (id, student, course, room)
+        .filter(Quads.matches4(room -> room.capacity() > 0))
+        .peek(Quads.peek((id, student, course, room) -> logAssignment(id, student, course, room)))
+        .map(Quads.map4(room -> room.building() + " " + room.number()))                // swap Room -> String label
+        .map(Quads.map((id, student, course, roomLabel) ->
+                Pair.of(id, new SeatAssignment(course.code(), roomLabel, lookupAdvisor(student, course)))))
+        .collect(Pair.toMap());
+```
 
 ---
 
-### Tool: Primitive-specialized tuples
+### Primitive-specialized tuples
 
-**How it improves your code.** Because tuples are code-generated, there are variants for every combination of `int`/`long`/`double`/object elements: `IntPair`, `LongPair`, `DoublePair`, `ObjIntPair`, `IntObjPair`, `ObjDoublePair`, … These behave exactly like `Pair`; only the element types and the functional interfaces they accept differ (e.g. `IntPair` uses `IntPredicate`, `IntUnaryOperator`, etc.).
+Code generation provides unboxed variants across every combination of `int`, `long`, `double`, and `Object` in the first two slots (`v1` and `v2`)—16 `Pair` types, 16 `Trio` types, and 16 `Quad` types (for `Trio` and `Quad`, `v3` and `v4` are always generic object types):
 
+- **Homogeneous primitive pairs**: `IntPair`, `LongPair`, `DoublePair`
+- **Mixed pairs**: `IntLongPair`, `IntDoublePair`, `LongIntPair`, `LongDoublePair`, `DoubleIntPair`, `DoubleLongPair`, `ObjIntPair<V1>`, `ObjLongPair<V1>`, `ObjDoublePair<V1>`, `LongObjPair<V2>`, `DoubleObjPair<V2>`, and `Index<V2>` (the `(int, Object)` pair)
+- **Specialized trios & quads**: same first-two-slot combinations with trailing `Obj` slots (e.g. `IntDoubleObjTrio<V3>`, `ObjLongObjObjQuad<V1, V3, V4>`)
+
+They mirror `Pair` using Java's primitive functional interfaces (`IntPredicate`, `LongUnaryOperator`, etc.) plus generated multi-arg functional interfaces where the JDK lacks one. Companion methods on `Pairs`, `Trios`, and `Quads` encode the first two slot types with `I`, `L`, `D`, and `O` (e.g. `Pairs.mapLO`, `Pairs.matchesII`, `Pairs.mapIO2ToDouble`):
+
+<!-- snips: ../../javafn-tuples/src/test/java/org/javafn/examples/ExamplesMain.java#tuple_primitives -->
 ```java
-import org.javafn.tuples.IntPair;
-import org.javafn.tuples.Pairs;
+// Pure primitive tuple: IntPair (unboxed int, int) for a credit-hour range
+final IntPair creditLimits = IntPair.of(12, 18);
+final int slack            = creditLimits.map((min, max) -> max - min);   // 6
+final IntPair partTime     = creditLimits.map1(min -> min - 6);           // IntPair(6, 18)
 
-IntPair ip = IntPair.of(1, 2);
-int sum    = ip.map((a, b) -> a + b);              // 3
-IntPair inc= ip.map1(i -> i + 1);                  // IntPair(2, 2)
+// Mixed primitive + object tuples: LongObjPair and ObjIntPair
+// Companion methods encode the first two slot types as I/L/D/O (here LO = long, Object)
+final List<String> formattedUptimes = Stream.of(
+                LongObjPair.of(86_400L, ResponseFormat.COMPACT),
+                LongObjPair.of(86_400L, ResponseFormat.VERBOSE))
+        .map(Pairs.mapLO((uptimeSec, format) -> switch (format) {
+            case COMPACT -> Long.toString(uptimeSec);
+            case VERBOSE -> "{\"uptime\": " + uptimeSec + "}";
+        }))
+        .toList();
+
+// Return a compound (Object, int) result without boxing the seat count
+final ObjIntPair<Course> enrollmentCount = ObjIntPair.of(seminar, 24);
+final boolean hasStudents = enrollmentCount.matches2(enrolled -> enrolled > 0);
+
+// Transition between object and primitive specializations mid-pipeline
+final double totalQualityPoints = enrollments.stream()
+        .map(Pairs.map1ToInt(Course::credits))         // Pair<Course, Student> -> Index<Student> (int, Object)
+        .map(Pairs.mapIO2ToDouble(Student::gpa))       // Index<Student>        -> IntDoublePair (int, double)
+        .mapToDouble(p -> p.map((credits, gpa) -> credits * gpa))
+        .sum();
 ```
-
-**TODO** — confirm the complete list of generated primitive tuple types and their package (`org.javafn.tuples`).
 
 ---
 
-### Tool: `Index<V2>`
+### `Index<V2>`
 
-**How it improves your code.** `Index<V2>` is a `(int, V2)` pair — Rust's `enumerate` / Python's `enumerate`. The first element is an increasing counter starting at 0, so you can tag stream elements with their position without managing a mutable index variable.
+`Index<V2>` is the `(int, V2)` pair—analogous to Rust's or Python's `enumerate`—tagging each stream element with a zero-based counter without managing a mutable index variable. It adds `i()` as a readable alias for `v1()`, along with three stream entry points:
 
+- `Index.each()` (alias `Pairs.index()`) — returns a `Function<A, Index<A>>` for inline `.map(...)` mid-pipeline.
+- `Index.over(stream)` (alias `Pairs.index(stream)`) — wraps an entire `Stream<A>` into `Stream<Index<A>>`.
+- `Index.eachAs(IntFunction<R>)` — maps the running counter directly into another key type, yielding `Function<A, Pair<R, A>>`.
+
+Because `Index<V2>` is the `(int, Object)` pair, its companion helpers on `Pairs` use the `IO` suffix (`Pairs.peekIO`, `Pairs.mapIO2`, `Pairs.consumeIO`, etc.):
+
+<!-- snips: ../../javafn-tuples/src/test/java/org/javafn/examples/ExamplesMain.java#tuple_index -->
 ```java
-import org.javafn.tuples.Index;
-import org.javafn.tuples.Pairs;
+// Inline: enumerate elements mid-pipeline with Index.each() (or Pairs.index())
+// Index<V2> is the (int, Object) pair, with i() as a readable alias for v1()
+final List<Index<Student>> remaining = waitlist.stream()
+        .map(Index.each())
+        .filter(entry -> entry.i() >= openSeats)
+        .toList();
 
-// Inline: transform each element into an Index
-Stream<Index<UUID>> indexed =
-    Stream.generate(UUID::randomUUID).limit(100)
-        .map(Pairs.index());   // Function<T, Index<T>>
+// Wrapper: enumerate an entire stream with Index.over(stream) (or Pairs.index(stream))
+// Companion helpers for Index use the IO (int, Object) suffix
+Index.over(waitlist.stream())
+        .peek(Pairs.peekIO((pos, student) -> logWaitlistPosition(pos, student)))
+        .map(Pairs.mapIO2((pos, student) -> "#%d %s".formatted(pos + 1, student.name())))
+        .forEach(Pairs.consumeIO((pos, line) -> System.out.println(line)));
 
-// Wrapper: index an entire stream
-Stream<Index<UUID>> indexed2 =
-    Pairs.index(Stream.generate(UUID::randomUUID).limit(100));
-
-int i     = index.i();         // the counter
-UUID value= index.v2();        // the element
+// Index.eachAs(fn) maps the running counter directly into a Pair<R, A>
+final Map<String, Student> bySeatNumber = waitlist.stream()
+        .map(Index.eachAs(i -> "SEAT-" + (i + 1)))     // Stream<Pair<String, Student>>
+        .collect(Pair.toMap());
 ```
 
-`Index.over(stream)` and `Index.each()` return a function that tags elements with an incrementing counter. `Index.eachAs(fn)` combines indexing with mapping the counter to another type.
-
-```java
-someStream
-    .map(Pairs.index())                         // Index
-    .peek(Indexed.peek((i, item) ->
-        System.out.println("Completing item " + i)));
-```
-
-**TODO** — `Index.over()` / `Index.each()` use a mutable `StreamIndexer` counter — not safe for parallel streams. Document the constraint and show the correct usage.
-
-**TODO** — clarify the relationship between `org.javafn.tuples.Index` and the `Indexed` name used elsewhere.
+> **Sequential streams only:** `Index.each()`, `Index.over(...)`, and `Index.eachAs(...)` are backed by a stateful `StreamIndexer` counter and are not safe for parallel streams.
 
 ---
 
-### Tool: Array operations — `chunks`, `windows`, `zip`, `partition`
+### Sequence operations — `chunks`, `windows`, `zip`, `partition`, `stream`
 
-**How it improves your code.** Available on the companions (`Pairs`, `Trios`, `Quads`) for object arrays and primitive streams/arrays, these let you reshape sequences without manual index arithmetic.
+The companion classes (`Pairs`, `Trios`, `Quads`) also reshape arrays and streams without manual index arithmetic:
 
+- `chunks(array)` / `chunks(array, pad)` — splits an array into non-overlapping tuples (`A[]` on `Pairs`/`Trios`/`Quads`, plus `int[]`, `long[]`, `double[]` on `Pairs`). Without `pad`, throws `IllegalArgumentException` if the array length is not divisible by the arity.
+- `windows(array)` — produces overlapping sliding windows of size 2, 3, or 4 (`max(0, length - arity + 1)` elements—empty if the array is shorter than the arity).
+- `zip(...)` — combines 2, 3, or 4 streams (`Stream`, `IntStream`, `LongStream`, `DoubleStream`) elementwise, stopping at the shortest stream.
+- `Pairs.partition(stream, predicate)` — splits a `Stream`, `IntStream`, `LongStream`, or `DoubleStream` into `Pair<trueStream, falseStream>`. Note that `partition` eagerly drains the input stream into two `Stream.Builder`s.
+- `stream(tuple)` — flattens a homogeneous tuple (`Pair<A, A>`, `IntPair`, `DoublePair`, `LongPair`, `Trio<A, A, A>`, `Quad<A, A, A, A>`) back into a stream of its elements.
+
+<!-- snips: ../../javafn-tuples/src/test/java/org/javafn/examples/ExamplesMain.java#tuple_sequences -->
 ```java
-import org.javafn.tuples.Pair;
-import org.javafn.tuples.Pairs;
+// chunks: turn flat normalized canvas coordinates [x0, y0, x1, y1, ...] into DoublePairs
+final List<Point> points = Pairs.chunks(canvasCoords)            // throws if length is odd
+        .map(Pairs.mapDD((x, y) -> new Point(x * canvasWidth, y * canvasHeight)))
+        .toList();
 
-// chunks: group an array into non-overlapping pairs
-UUID[] uuids = ...;
-Stream<Pair<UUID, UUID>> chunks = Pairs.chunks(uuids);            // throws if odd length
-Stream<Pair<UUID, UUID>> padded = Pairs.chunks(uuids, null);      // pad the last
+// Provide a pad value when the array length may not be a multiple of the tuple arity
+final List<DoublePair> padded = Pairs.chunks(incompleteCoords, 0.0).toList(); // last pair: (0.5, 0.0)
 
-// windows: overlapping sliding windows of size 2
-Stream<Pair<UUID, UUID>> windows = Pairs.windows(uuids);          // n-1 windows
+// windows: overlapping sliding windows of adjacent elements (n - 1 pairs; empty if length < 2)
+final List<String> edges = Pairs.windows(vertices)
+        .map(Pairs.map((from, to) -> from + " -> " + to))         // "A -> B", "B -> C", "C -> D"
+        .toList();
 
-// zip: pair two streams elementwise
-Stream<Pair<Integer, Long>> zipped =
-    Pairs.zip(IntStream.range(0, 5), LongStream.range(0, 5));
+// zip: pair two streams elementwise, stopping at the shorter stream (primitive streams stay unboxed)
+final List<String> zipped = Pairs.zip(IntStream.range(0, 3), LongStream.of(10L, 20L, 30L, 40L))
+        .map(Pairs.mapIL((i, ts) -> i + "@" + ts))
+        .toList();
 
-// partition: split a stream by a predicate
-Pair<IntStream, IntStream> split =
-    Pairs.partition(IntStream.range(0, 10), i -> i > 5);
-// split.v1() -> > 5, split.v2() -> <= 5
+// partition: eagerly split a stream into Pair<trueStream, falseStream>
+final Pair<IntStream, IntStream> split = Pairs.partition(IntStream.range(0, 10), n -> n % 2 == 0);
+final int[] evens = split.v1().toArray();
+final int[] odds  = split.v2().toArray();
 
-// stream: turn a homogeneous tuple back into a stream of its elements
-IntStream elements = Pairs.stream(IntPair.of(1, 2));
+// stream: flatten a homogeneous tuple back into a stream of its elements
+final int[] flattened = Stream.of(IntPair.of(1, 2), IntPair.of(3, 4))
+        .flatMapToInt(Pairs::stream)
+        .toArray();                                              // [1, 2, 3, 4]
 ```
 
-**TODO** — confirm whether `windows` requires at least 2 elements and what it returns for shorter arrays.
+---
+
+## `javafn-utils`
+
+Small, standalone utilities used across `javafn` projects: searchable placeholders (`ToDo`), invariant assertions (`Expect`), self-restarting background workers (`RestartingThread`), immutable collection appends (`Data`), one-shot component handles (`Haltable`), and stream conversions (`Iter`).
 
 ---
 
-## Project: `javafn-utils`
+### `ToDo`
 
-### Why
-
-This project holds small utilities that do not fit in core or tuples but are used across a codebase: a searchable placeholder (`ToDo`), programmer-expectation assertions (`Expect`), a self-restarting thread (`RestartingThread`), immutable collection appends (`Data`), a controlled component handle (`Haltable`), and stream conversions (`Iter`).
-
----
-
-### Tool: `ToDo`
-
-**How it improves your code.** `ToDo` is a compile-time placeholder that throws at runtime. Unlike `// TODO` comments, which accumulate forever, usages of the `ToDo` class are searchable, so you can find unfinished work reliably.
+A compile-time placeholder that throws `ToDoException` at runtime. Unlike `// TODO` comments, usages of `ToDo` are type-checked and easy to locate via IDE references:
 
 ```java
 import org.javafn.utils.ToDo;
@@ -907,9 +934,9 @@ class Demo {
 
 ---
 
-### Tool: `Expect`
+### `Expect`
 
-**How it improves your code.** `Expect` expresses expectations the compiler cannot guarantee — for example, that an `Optional` is present even though the type system does not know it. The generated exceptions carry the suffix "this is likely a programming error," so they are suitable only for conditions that should be unreachable.
+Asserts invariants the compiler cannot prove—such as an `Optional` known to be present or an exhaustive `if`/`else if` over a sealed interface in Java 17. Thrown exceptions carry the suffix `"this is likely a programming error"`, so use `Expect` only for unreachable states:
 
 ```java
 import org.javafn.utils.Expect;
@@ -932,9 +959,9 @@ private Utils() { Expect.staticConstructorNotCalled(this.getClass()); }
 
 ---
 
-### Tool: `RestartingThread`
+### `RestartingThread`
 
-**How it improves your code.** A `Thread` that restarts itself when its uncaught exception handler fires, driven by a `ThreadContext`. Use it when you need a background worker that should survive transient failures.
+A `Thread` driven by a `ThreadContext` that automatically restarts itself when an uncaught exception terminates the worker—useful for long-lived background tasks that should survive transient failures:
 
 ```java
 import org.javafn.utils.RestartingThread;
@@ -954,27 +981,25 @@ RestartingThread.ThreadContext ctx = new RestartingThread.ThreadContextImpl(
 new RestartingThread(ctx); // starts and self-restarts on uncaught exceptions
 ```
 
-**TODO** — add a realistic production example (e.g. wiring into `Runtime.addShutdownHook`).
-
 ---
 
-### Tool: `Data`
+### `Data`
 
-**How it improves your code.** Immutable "append" helpers for `List`, `Set`, `Map`, and arrays. Originals are not modified; results are unmodifiable copies.
+Immutable append helpers for `List`, `Set`, `Map`, and arrays—originals are untouched and returned collections are unmodifiable copies:
 
 ```java
 import org.javafn.utils.Data;
 
-List<String> copy     = Data.append(list, "extra");
+List<String> copy       = Data.append(list, "extra");
 Map<String, Integer> m2 = Data.append(map, "key", 42);
-int[] arr2            = Data.append(new int[]{1, 2}, 3);
+int[] arr2              = Data.append(new int[]{1, 2}, 3);
 ```
 
 ---
 
-### Tool: `Haltable<C>`
+### `Haltable<C>`
 
-**How it improves your code.** A handle that exposes a `component()` and a one-shot `halt()` without putting cleanup in the component's public API. Intended for a single owner (e.g. a shutdown hook).
+Wraps a component and its shutdown hook so cleanup stays with a single owner (e.g., a shutdown hook) rather than leaking into the component's public API:
 
 ```java
 import org.javafn.utils.Haltable;
@@ -988,9 +1013,9 @@ handle = handle.halt();   // runs shutdown; component() now returns null
 
 ---
 
-### Tool: `Iter`
+### `Iter`
 
-**How it improves your code.** Turns `Iterable`/`Iterator` into `Stream`s — the boilerplate to do this is painful enough to warrant a dedicated method.
+Converts `Iterable` and `Iterator` instances into `Stream`s without `Spliterators` boilerplate:
 
 ```java
 import org.javafn.utils.Iter;
@@ -1002,18 +1027,8 @@ Stream<String> parallel     = Iter.toParStream(iterable);
 
 ---
 
-## Compatibility and contact
+## Compatibility and Contact
 
-All modules target Java 17 and are bytecode-compatible with Java 17. The core `Result` and tuple APIs are stable within the 1.x / 2.x series; the project is still settling some naming (for example, Scala-flavored `pair._1` is not idiomatic Java), so APIs may evolve under semantic versioning.
+All modules target Java 17 bytecode and follow semantic versioning within major releases.
 
-**Contact:** email `org.javafn`at`javafn.org`, or open an issue in the relevant repository.
-
----
-
-<!-- 
-Source notes: this guide was assembled from the existing project READMEs
-(javafn/main/README.md, javafn-tuples/README.md, javafn-utils/README.md),
-the javadoc on the source files, and the test/demo code in each project.
-Where the idiomatic usage was unclear, a TODO placeholder was left for the
-next round.
--->
+For questions or discussions, email `org.javafn`at`javafn.org` or open an issue in the relevant repository.
