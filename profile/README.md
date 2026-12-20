@@ -1,38 +1,27 @@
 # `java(fn)` Organization — Introductory & Tutorial Guide
 
-Welcome to `java(fn)`, a collection of small, dependency-free Java libraries that make functional programming in Java practical, readable, and safe.
+Functional programming brings clarity and predictability to code, but in idiomatic Java, developers often hit friction: exceptions used for ordinary control flow, stream pipelines broken by checked exceptions, mutable wrappers introduced just to pass state down a chain, and signatures that hide whether an operation can fail.
 
-This guide is written two ways at once:
+`java(fn)` is a suite of lightweight, dependency-free Java libraries designed to make functional programming practical, readable, and safe in modern Java. Rather than imposing an alien paradigm or heavy runtime overhead, it gives you composable, type-safe primitives that fit naturally into standard Java idioms.
 
-* **As a first-time read:** start at the top to understand *why* this organization exists, then scroll down to see *how* each project and tool could improve your code.
-* **As a reference:** jump straight to the project and tool you are using via the headers below. Each tool's section contains idiomatic usage, code examples, and `TODO` notes where the maintainers are still settling the API.
+This guide serves a dual purpose:
 
----
+* **As an introduction:** Read from the beginning to understand how `java(fn)` reshapes everyday error handling, data flow, and stream processing.
+* **As a reference:** Jump directly to any module or type below for idiomatic usage, patterns, and API details.
 
-## Why `java(fn)` exists
+All modules require Java 17+, have zero third-party runtime dependencies, and are published independently so you can adopt only what your project needs:
 
-Java’s standard library and mainstream frameworks push you toward exceptions for control flow, mutable state for data, and deeply nested lambdas for streams. The result is code that is hard to reason about: you cannot tell by looking at a method signature whether it fails, what it might throw, or what parts of a computation succeeded when several operations run together.
-
-The `java(fn)` libraries answer that with a small set of tools:
-
-* **`Result`** — a value that is either a success (`Ok`) or a failure (`Err`), never both. Methods return `Result` instead of throwing, so failures are visible in the type system.
-* **`Try`** — a bridge from exception-throwing code (including streams, where exceptions are not allowed) into `Result`s.
-* **`Either`** — a semantics-neutral sum type for "left or right" when both alternatives are equally valid.
-* **`ResultBatch`** — collect many `Result`s into one container that holds both the errors and the successes, so you can report *all* validation failures at once.
-* **Tuples** (`Pair`, `Trio`, `Quad`, `Index`) — immutable, named data carriers that keep stream pipelines readable without creating one-off classes.
-* **Small utils** (`ToDo`, `Expect`, `RestartingThread`, `Data`, `Haltable`, `Iter`) — the glue that keeps the rest of your codebase tidy.
-
-All modules target Java 17, have no third-party runtime dependencies, and are published separately so you pull in only what you need:
-
-| Project | Artifact | Current version | What it adds |
-|---------|----------|-----------------|--------------|
-| `javafn` (core) | `org.javafn:javafn` | 2.4.0 | `Result`, `Try`, `Either`, `ResultBatch`, primitive-specialized results |
-| `javafn-tuples` | `org.javafn:javafn-tuples` | 1.1.5 | `Pair`, `Trio`, `Quad`, `Index`, primitive-specialized variants, array ops |
-| `javafn-utils` | `org.javafn:javafn-utils` | 0.2.0 | `ToDo`, `Expect`, `RestartingThread`, `Data`, `Haltable`, `Iter` |
+| Project | Artifact | Current version | Overview |
+|---------|----------|-----------------|----------|
+| `javafn` (core) | `org.javafn:javafn` | 2.4.0 | Explicit error handling via `Result`, `Try`, `Either`, `ResultBatch`, `ResultFold`, and primitive-specialized variants |
+| `javafn-tuples` | `org.javafn:javafn-tuples` | 1.1.5 | Immutable, strongly-typed `Pair`, `Trio`, `Quad`, `Index`, primitive specializations, and stream companions |
+| `javafn-utils` | `org.javafn:javafn-utils` | 0.2.0 | Lightweight developer ergonomics (`ToDo`, `Expect`, `RestartingThread`, `Data`, `Haltable`, `Iter`) |
 
 ---
 
-## Using the libraries
+## Dependency Setup
+
+Add the modules you need to your build configuration:
 
 **Maven**
 
@@ -62,27 +51,27 @@ implementation 'org.javafn:javafn-tuples:1.1.5'
 implementation 'org.javafn:javafn-utils:0.2.0'
 ```
 
-Compatibility: all modules are bytecode-compatible with Java 17. The core APIs are stable within the 1.x / 2.x series, but the project is still settling some naming (for example, Scala-flavored `pair._1` is not idiomatic Java), so expect evolution under semantic versioning.
+*Compatibility & Stability:* All modules target Java 17 bytecode. Core APIs follow semantic versioning within major releases; minor naming refinements continue to lean toward idiomatic Java style rather than Scala conventions.
 
-**Contact:** email `org.javafn`at`javafn.org`, or open an issue in the relevant repository.
-
----
-
-## Project: `javafn` (core)
-
-### Why
-
-This is the heart of the organization and the dependency to take if you only take one. It changes how you handle failure in Java: instead of methods that throw and callers that guess what to catch, methods return `Result<OK>`, and the caller decides how to handle the `Err` case explicitly.
-
-The project also supplies `Try` (to wrap existing exception-throwing code), `Either` (for sum types without error semantics), `ResultBatch` (to aggregate many results), primitive-specialized results (to avoid boxing), and `AnyError` (the error value carried inside every `Result`).
+For questions or discussions, contact `org.javafn`at`javafn.org` or open an issue on GitHub.
 
 ---
 
-### Tool: `Result<OK>`
+## `javafn` (Core)
 
-**How it improves your code.** A `Result` is a sealed interface with two records: `Result.Ok<OK>` (a success carrying a value) and `Result.Err<OK>` (a failure carrying an `AnyError`). Because the failure case is part of the return type, callers must handle it — there are no surprise exceptions. You inspect, transform, chain, and recover from results without a `catch` block in sight.
+The core module rethinks how failure and alternative values are modeled in Java. In conventional code, methods throw exceptions when things go wrong, forcing callers to guess what might fail, cluttering call sites with `try/catch` blocks, and making stream pipelines awkward to write.
 
-**Construction**
+`javafn` moves failures into the type system: methods explicitly declare what they return on success and failure via `Result<OK>`. Complementing `Result`, the library provides `Try` to bridge throwing legacy APIs, `Either` for neutral sum types where neither side represents an error, `ResultBatch` and `ResultFold` for aggregating validation failures across homogeneous streams or heterogeneous multi-field operations, and primitive specializations to avoid auto-boxing overhead.
+
+---
+
+### `Result<OK>`
+
+A `Result<OK>` represents an operation that has completed: it is either a success (`Result.Ok<OK>`) holding a value, or a failure (`Result.Err<OK>`) holding an `AnyError`. Because `Result` is a sealed interface, callers are guided by the compiler to handle both outcomes explicitly. Unchecked exceptions no longer hide behind innocent method signatures, and errors can be transformed, chained, or recovered from fluently.
+
+#### Construction
+
+Create results using `Result.ok(...)` and `Result.err(...)`. Errors can be constructed from plain messages, formatted strings, exceptions, or domain enums:
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#result_creation -->
 ```java
@@ -103,9 +92,11 @@ final Result<Foo> failed = AnyError.fail("validation failed");
 final Result<Foo> other = AnyError.from("another error").fail();
 ```
 
-`AnyError` is an interface.  Your code can choose to implement it for a domain specific error.  Most errors are simply reported (e.g., logging or network responses for bad requests), so the primary method on all `AnyError`s is `.message()`.
+`AnyError` is an open interface, making it straightforward to implement domain-specific error representations when needed. Because errors are most often formatted into log statements or HTTP response bodies, every `AnyError` provides a `.message()` method as its foundational contract.
 
-**Inspecting a result.** Prefer pattern matching over the `expect*` getters:
+#### Inspecting a Result
+
+In modern Java, pattern matching with `instanceof` is the cleanest and safest way to branch on a result—the compiler guarantees you only access `asOk.value()` or `asErr.value()` inside the matching branch:
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#variant_inspect -->
 ```java
@@ -119,21 +110,7 @@ if (res instanceof Result.Ok<Foo> asOk) {
 }
 ```
 
-The `expectOk()` / `expectErr()` methods are "unsafe" — they throw `IllegalStateException` if the result is the wrong variant. Use them only after checking the variant:
-
-<!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#improper_expect_ok -->
-```java
-final Result<Foo> isErr = Result.err("DON'T DO THIS");
-final Foo foo = isErr.expectOk();
-```
-
-<!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#improper_expect_err -->
-```java
-final Result<Foo> isOk = Result.ok(new Foo("DON'T DO THIS"));
-final AnyError foo = isOk.expectErr();
-```
-
-`opt()` / `optErr()` give you `Optional` views.
+When integrating with standard Java APIs that expect `java.util.Optional`, `opt()` and `optErr()` provide zero-ceremony views of each variant:
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#optional_view -->
 ```java
@@ -145,7 +122,9 @@ resBar.optErr().ifPresent(err ->
         System.err.println("An error was returned: " + err.message()));
 ```
 
-**Transforming results**
+#### Transforming Results
+
+Results chain seamlessly through functional transformations. Use `map` to transform successful values, `flatMap` to chain dependent operations that each return a `Result`, and `flatRecover` to gracefully handle and recover from specific error cases:
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#mapping_results -->
 ```java
@@ -165,47 +144,32 @@ final Result<Bar> maybeRecovered = resBar.flatRecover(err -> {
 });
 ```
 
-**The escape hatch (no `?` operator).** Java has no Rust-style `?` operator. The recommended idiom for returning an error immediately from an intermediate computation is a scope block:
+#### Early Returns & Escape Hatches
+
+Unlike languages like Rust that feature a native `?` try operator, Java requires an explicit mechanism to propagate errors early out of multi-step computations. A concise, idiomatic approach is to isolate the intermediate computation in a local scope block, pattern-matching both sealed variants to return errors early with `.into()` while binding the success value cleanly for subsequent steps. Because Java 17 does not yet recognize sealed-interface `if`/`else if` chains as exhaustive for definite assignment, add a defensive `else` calling `Expect.exhaustiveMatchOnSealedType(...)`:
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#escape_hatch -->
 ```java
 public static Result<Bar> demoEscapeHatch() {
     final Foo foo; {
         final Result<Foo> maybeFoo = doWork();
-        if (maybeFoo instanceof Result.Err<Foo> asErr) return asErr.into();
-        foo = maybeFoo.expectOk();
+        if (maybeFoo instanceof Result.Err<Foo> asErr) {
+            return asErr.into();
+        } else if (maybeFoo instanceof Result.Ok<Foo> asOk) {
+            foo = asOk.value();
+        } else {
+            throw Expect.exhaustiveMatchOnSealedType(Result.class);
+        }
     }
     // Use foo here.  maybeFoo is not in scope.
     foo.doFooThings();
     foo.updateState();
-    final Result<Bar> bar = doWork(foo);
-    return bar;
+    return doWork(foo);
 }
 ```
 
-Java 17 sealed types are not yet exhaustive, so the compiler may still complain that `intermediate` could be unassigned without an else branch.  Java 21 can determine definite assignment for this case, so the pattern going forward should be a pattern match (or switch) on both.
+In Java 21+, pattern-matching switch statements make this escape hatch even more concise (and the `default` branch is no longer needed):
 
-<!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#pattern_match -->
-```java
-public LongResult patternMatch() {
-    final int intermediate; {
-        final IntResult res = getCount();
-        if (res instanceof IntResult.Err asErr) {
-            return asErr.intoLong();
-        } else if (res instanceof IntResult.Ok asOk) {
-            intermediate = asOk.value();
-        } else {
-            throw new IllegalStateException("""
-                    Impossible to reach here,
-                    but Java 17 does not recognize it.
-                    This else block is no longer needed in Java 21.
-                    """);
-        }
-    }
-
-    return LongResult.ok(intermediate + 1);
-}
-```
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#switch_expression -->
 ```java
 public LongResult switchExpression() {
@@ -216,19 +180,18 @@ public LongResult switchExpression() {
         default -> throw Expect
                 .exhaustiveMatchOnSealedType(IntResult.class);
     }
-    // For Java 21+, this will be the preferred escape hatch syntax.
-    // default case necessary until Java21+
-    // NOTICE: no unsafe "expect" patterns!
+    // For Java 21+, this is the preferred escape hatch syntax
+    // (and the default branch is no longer needed).
 
     return LongResult.ok(intermediate + 1);
 }
 ```
 
-`Err.into()` (and `intoInt()`/`intoLong()`/`intoDouble()`/`intoVoid()`) lets you change the `OK` type of an error without touching it — that is how you "return the error" when the function's declared `Result` type differs from the intermediate result's type.  You must be operating on an Err variant, for example, following an instanceof pattern match.  Otherwise, changing the `OK` type would require a map.
+`Err.into()` (and primitive equivalents `intoInt()`, `intoLong()`, `intoDouble()`, and `intoVoid()`) allows you to adapt the expected `OK` type of an error without modifying the error itself. This makes it effortless to bubble up an intermediate failure when the enclosing method has a different success type. (Note that `.into()` is available directly on the `Result.Err` variant, such as within a pattern match; transforming an unknown `Result` variant's type still uses `map`).
 
-**Side effects**
+#### Side Effects & Consumption
 
-`ifOk` / `ifErr` run a consumer on the wrapped value and return the result unmodified, so they slot into a fluent chain:
+When you need to trigger side effects without interrupting a fluent pipeline, `ifOk` and `ifErr` execute consumers and return the original `Result` unmodified:
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#side_effects_ifok_iferr -->
 ```java
@@ -239,7 +202,7 @@ res.ifOk(v -> System.out.println("Ok: " + v))
    .map(Foo::updateState);
 ```
 
-`consume(errFn, okFn)` and `reduce(errFn, okFn)` run *exactly one* of two functions (and `reduce` returns a common value):
+To terminate a chain and handle both outcomes in a single call, `consume(errFn, okFn)` runs the appropriate side-effect, while `reduce(errFn, okFn)` collapses both branches down to a single unified return value:
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#consume_and_reduce -->
 ```java
@@ -256,7 +219,9 @@ final Bar bar = doWork().reduce(
 );
 ```
 
-**Predicates**
+#### Conditional Checks & Predicates
+
+`Result` supports expressive filtering and predicate tests. Use `filter` (which yields true if not an `Ok`, or if the predicate passes) or `isOkAnd` (which requires both success and a passing predicate). Complementary methods exist for errors:
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#predicates -->
 ```java
@@ -276,9 +241,9 @@ final boolean errAndMatches = err.isErrAnd(
         e -> e.message().contains("bad"));
 ```
 
-**Recovery and failure**
+#### Recovery & Conditional Invalidation
 
-`recoverIf` turns an `Err` into an `Ok` when a predicate matches:
+To convert errors back into usable success values when certain conditions match, use `recoverIf`. Conversely, use `failIf`, `failIfMsg`, or `failIfEx` to invalidate an otherwise successful result that fails business assertions:
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#recover_if -->
 ```java
@@ -298,7 +263,9 @@ final Result<Foo> checked = Result.ok(new Foo("hello"))
             foo -> AnyError.from("validation failed"));
 ```
 
-**Collecting many results — `Result.batch()`**
+#### Aggregating Results with `Result.batch()`
+
+When processing multiple items in a stream or collection, fail-fast behavior is often undesirable—you usually want to collect all successes and report every failure. Collecting into a `ResultBatch` preserves all successes alongside all encountered errors:
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#result_batch -->
 ```java
@@ -317,9 +284,31 @@ final Result<List<Foo>> folded = batch.fold();
 // folded -> Err(joined errors) because there were errors
 ```
 
-**Stream companions — `Result.Errs` and `Result.Oks`**
+#### Stream Companions: `Result.Errs` and `Result.Oks`
 
-These return functions so you avoid writing `res -> res.` repeatedly:
+When working inside Java streams, repeatedly writing lambdas of the form `res -> res.map(...)` adds syntactic noise. The companion classes `Result.Errs` and `Result.Oks` provide higher-order functions designed specifically for readable stream operations.
+
+To unwrap a stream of `Result<T>` into a stream of `T` (or `AnyError`) safely in a single step—without separate filter/unwrap stages—pair Java's `Stream::mapMulti` with `Oks.extract()` / `Oks.extractOr(...)` (or `Errs.extract()` / `Errs.extractOr(...)`):
+
+<!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#filter_map_with_side_effects -->
+```java
+// Discard errors and keep only ok values
+final List<UUID> okOnly = randomResults().stream()
+        .mapMulti(Oks.extract())
+        .toList();
+
+// Keep ok values while handling each error as a side effect
+final List<UUID> validIds = randomResults().stream()
+        .mapMulti(Oks.extractOr(err -> System.err.println("Error: " + err.message())))
+        .toList();
+
+// Collect only the errors (discarding ok values)
+final List<AnyError> errors = randomResults().stream()
+        .mapMulti(Result.Errs.extract())
+        .toList();
+```
+
+Combining `Oks` and `Errs` helpers lets you transform, validate, handle errors, and unwrap in one fluent pipeline:
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#result_errs_oks -->
 ```java
@@ -329,18 +318,21 @@ final Result<Foo> result2 = Result.err("failed");
 final List<Foo> validFoos = Stream.of(result1, result2)
         .map(Result.Errs.map(e ->
                 e.withContext("During example")))
-        .peek(Result.Errs.ifErr(e -> {
+        .map(Oks.map(Foo::updateState))
+        .map(Oks.failIf(
+                not(Foo::isStateValid),
+                foo -> AnyError.from("invalid state")))
+        .mapMulti(Oks.extractOr(e -> {
             if (e.message().contains("fatal")) {
                 System.err.println(e);
             } else {
                 System.out.println(e);
             }
         }))
-        .map(Oks.map(Foo::updateState))
-        .filter(Oks.isOkAnd(Foo::isStateValid))
-        .map(Result::expectOk)
         .toList();
 ```
+
+The primitive result companions (`IntResult.Oks`, `LongResult.Oks`, `DoubleResult.Oks`) provide matching `extract()` and `extractOr(...)` helpers for `mapMultiToInt`, `mapMultiToLong`, and `mapMultiToDouble` so streams stay unboxed end to end.
 
 **TODO** — `flatRecover` vs `recoverIf`: the idiomatic distinction between the two isn't fully settled yet. Write a comparison example (recover a known error vs. transform an error into a new ok value).
 
@@ -352,29 +344,30 @@ final List<Foo> validFoos = Stream.of(result1, result2)
 
 **Usage**
 
-Note the following examples use number parsing.  
+Note the following examples use number parsing.  This is only for demo purposes.  You should prefer the Results class, which redefines these methods, replacing throws statements with return statements.
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#try_usage -->
 ```java
-// Single value
 final Result<Integer> parsed = Try.toGet(
         () -> Integer.parseInt("42"));   // Ok(42)
 final Result<Integer> bad = Try.toGet(
         () -> Integer.parseInt("zzz"));  // Err
+final Result<Bar> maybeBar = Try.toGet(resource::readFoo)
+        .map(Foo::safeBarGenerate);
 
 // Primitive supplier
-final IntResult parsedInt = Try.toGetInt(() -> Integer.parseInt("42"));
+final IntResult parsedInt = Try.toGetInt(
+        () -> Integer.parseInt("42"));
 
 // Runnable that might throw -> VoidResult
-final VoidResult flushed = Try.to(
-        () -> System.out.println("flushed"));
+final VoidResult maybeFlushed = Try.to(resource::flush);
 
 // In streams
 final List<String> numbers = List.of("1", "2", "zzz", "4");
 
-final List<IntResult> results = numbers.stream()
+final IntResultBatch results = numbers.stream()
     .map(Try.toMapToInt(Integer::parseInt))
-    .toList();
+    .collect(IntResult.batch());
 ```
 
 `toUse(ThrowingConsumer)` is the stream-friendly form of `to(ThrowingRunnable)`; it returns a function rather than executing immediately:
@@ -514,6 +507,7 @@ final ResultBatch<Foo> batch = tasks.stream().collect(Result.batch());
 
 if (batch.hasErrors()) {
     // Rollback: report all errors, drop the successes
+    batch.oks().forEach(Foo::rollback);
     final Result<List<Foo>> aborted = AnyError
             .joined(batch.errors()).fail();
 } else {
@@ -542,9 +536,7 @@ final HttpResponse response = getClientFoos().stream()
                 "The following errors were encountered fulfilling "
                         + "your request.  Please fix and try again: "
                         + errs.message()),
-                oks -> new HttpResponse()
-                        .code(200)
-                        .entity(oks));
+                oks -> new HttpResponse().code(200).entity(oks));
 ```
 
 
@@ -552,11 +544,75 @@ final HttpResponse response = getClientFoos().stream()
 
 ---
 
+### Tool: `ResultFold`
+
+**How it improves your code.** While `ResultBatch` aggregates a homogeneous stream of `Result<T>` values, parsing or validating an object typically produces several *heterogeneous* results—mixing `Result<T>`, `IntResult`, `LongResult`, `DoubleResult`, and `VoidResult`. Chaining them with `flatMap` stops at the first failure, forcing callers to fix one error at a time.
+
+`ResultFold` lets you validate every field up front and report all errors together while keeping primitive results unboxed and avoiding unsafe extraction. Register each result with `fold.add(...)` to receive a typed slot (`Slot<T>`, `IntSlot`, `LongSlot`, `DoubleSlot`; `VoidResult` returns `void`). Calling `fold.finish()` seals the fold and returns `Result<ResultFold.AllOk>`—either an `Err` containing all accumulated errors, or an `Ok` carrying an `AllOk` witness token that unlocks every slot via `oks.get(slot)`:
+
+<!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#result_fold_from_map -->
+```java
+public record UserProfile(
+        UUID id,
+        String username,
+        int age,
+        double score,
+        Optional<LocalDate> renewalDate) {
+
+    private static Result<String> field(final Map<String, String> fields, final String key) {
+        final String val = fields.get(key);
+        return val == null || val.isBlank()
+                ? Result.err("Missing required field '%s'", key)
+                : Result.ok(val);
+    }
+
+    public static Result<UserProfile> fromFields(final Map<String, String> fields) {
+        final ResultFold fold = ResultFold.create();
+        final ResultFold.Slot<UUID> id = fold.add(
+                field(fields, "id").flatMap(Try.toMap(UUID::fromString)));
+        final ResultFold.Slot<String> username = fold.add(
+                field(fields, "username")
+                        .failIf(u -> u.length() < 3, u -> AnyError.from("username must be at least 3 chars")));
+        final ResultFold.IntSlot age = fold.add(
+                field(fields, "age")
+                        .flatMapToInt(Results::parseInt)
+                        .failIf(a -> a < 0, a -> AnyError.from("age must be non-negative")));
+        final ResultFold.DoubleSlot score = fold.add(
+                field(fields, "score").flatMapToDouble(Try.toMapToDouble(Double::parseDouble)));
+        final ResultFold.Slot<Optional<LocalDate>> renewalDate = fold.add(
+                fields.containsKey("renewalDate")
+                        ? field(fields, "renewalDate")
+                                .flatMap(Try.toMap(LocalDate::parse))
+                                .map(Optional::of)
+                        : Result.ok(Optional.empty()));
+        fold.add(fields.containsKey("acceptedTerms")
+                ? VoidResult.ok()
+                : VoidResult.err("Terms must be accepted"));
+
+        return fold.finish().flatMap(oks -> {
+            if (oks.get(age) < 18 && oks.get(score) > 100.0) {
+                return Result.err("Score exceeds maximum allowed for minors");
+            }
+            return Result.ok(new UserProfile(
+                    oks.get(id),
+                    oks.get(username),
+                    oks.get(age),
+                    oks.get(score),
+                    oks.get(renewalDate)));
+        });
+    }
+}
+```
+
+Because `finish()` returns a regular `Result<ResultFold.AllOk>`, you can chain `.map(oks -> ...)` to build the target object, `.flatMap(oks -> ...)` for cross-field validation that can itself fail, or pattern-match it directly as an escape hatch.
+
+---
+
 ### Tool: Specialized results — `IntResult`, `LongResult`, `DoubleResult`, `VoidResult`
 
 **How it improves your code.** The primary class is `Result<OK>` (documented above). The specialized variants are primitive-specialized copies that avoid boxing when your value is `int`, `long`, `double`, or `void`:
 
-| Primary | Specialized | OK type | `expectOk()` returns | `opt()` returns |
+| Primary | Specialized | OK type | `Ok.value()` returns | `opt()` returns |
 |---------|-------------|---------|----------------------|-----------------|
 | `Result<OK>` | `IntResult` | `int` | `int` | `OptionalInt` |
 | `Result<OK>` | `LongResult` | `long` | `long` | `OptionalLong` |
@@ -579,19 +635,29 @@ final Result<String> asObj = r.mapToObj(i -> "num=" + i);
 // Err conversions preserve the error
 final IntResult.Err err = IntResult.err("bad");
 final LongResult longErr = err.intoLong();
+if (!(longErr instanceof LongResult.Err asErr
+        && "bad".equals(asErr.value().message()))) {
+    throw new AssertionError();
+}
 ```
 
-`VoidResult` has no value on success:
+`VoidResult` has no value on success.  You could think of it as an Optional<AnyError>, where empty indicates success.  Using a Result provides semantics that Optional doesn't, i.e., you don't need to look at documentation to understand what the return type means.
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#void_result -->
 ```java
-final VoidResult vr = VoidResult.ok();
-vr.ifOk(() -> System.out.println("done"));
-vr.ifErr(e -> System.err.println(e.message()));
+final VoidResult resResourceClose = Try.to(resource::close);
+
+resResourceClose.ifOk(() -> System.out.println("Success"));
+resResourceClose.ifErr(e -> System.err.println("Failed to close resource: " + e.message()));
+// equivalently:
+resResourceClose.consume(
+        err -> System.err.println("Failed to close resource: " + err.message()),
+        () -> System.out.println("Success"));
 
 // failIf on VoidResult uses BooleanSupplier / Supplier<AnyError>
-final VoidResult checked = VoidResult.ok()
-    .failIf(() -> false, () -> AnyError.from("condition failed"));
+final VoidResult checked = resResourceClose
+    .failIf(resourceFile::exists,
+            () -> AnyError.from("Close should have deleted the file"));
 ```
 
 Each specialized result has its own `Errs`/`Oks` companions (`IntResult.Errs`, `IntResult.Oks`, …), typed to the primitive functional interfaces (`IntPredicate`, `IntConsumer`, `IntUnaryOperator`, …).
@@ -604,16 +670,25 @@ Each specialized result has its own `Errs`/`Oks` companions (`IntResult.Errs`, `
 
 **How it improves your code.** Every `Result` carries an `AnyError`, never a raw exception. This means the error value is inspectable and composable without reaching into stack traces. Implementations:
 
+Errors can be reported in many forms.  Exceptions are the traditional error reporting mechanism.  Others are domain specific, for example, an HTTP library might package a response with a status code.  Often, a message is written to a log and a sentinal (null) value returned.  Instead of adding another generic parameter to Result for the error type, resulting in less compatible APIs (e.g., I was given a string error message, but I'm supposed to return an Exception error; but it doesn't make sense to build a stack trace just to report this error).  Therefore we package the error into an AnyError interface.  This interface is available for overriding, so your library could define their own domain specific types.  The default implementations cover most common errors:
+
 * `StringError` — a plain message (supports `String.format`-style args).
 * `ExceptionError<E>` — wraps a caught `Exception`.
 * `EnumError<E>` — wraps an enum constant.
 * `ErrorList` — joins multiple `AnyError`s, messages separated by `\n`.
 
+The only required method is `message()`.  For a `StringError`, the message is simply the formatted string.  For an `ExceptionError`, it is the result of calling `getMessage()` on the exception.  For the `EnumError`, it is the name of the enum constant.  For ErrorList, it calls `message()` on each contained message and joins them with a newline.
+
+Note that we do not implement a `Throwable`Error.  This is because instances of `Throwable` are supposed to represent critical errors that should typically bring the JVM down, for example, an `OutOfMemoryError`.  It is unfortunate that some code will abuse the `Throwable` class, and if you need to support reporting a Throwable, you have two options.  Either create a new RuntimeException wrapping the non-critical Throwable, or define your own AnyError modeled after the `ExceptionError<E>`.
+
+Typically you wouldn't operate on AnyErrors directly, so the following examples are somewhat contrived, but they illustrate the functionality available.
+
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#any_error -->
 ```java
 // From a string
 final AnyError a = AnyError.from("something went wrong");
-final AnyError b = AnyError.from("code %d not found", 404);
+final AnyError b = AnyError.from("code %d, '%s' not found",
+        404, "client_requested_file");
 
 // From an exception
 final AnyError c = AnyError.from(new NumberFormatException("not a number"));
@@ -624,11 +699,38 @@ final String msg = combined.message();
 
 // Turn any AnyError into an Err Result
 final Result<String> fail = a.fail();
+
+if (c instanceof AnyError.ExceptionError<?> x) {
+    x.error().printStackTrace();
+} else if (c instanceof AnyError.EnumError<?> e
+        && e.error() instanceof DomainError de) {
+    de.doDomainSpecificLogging();
+} else {
+    System.err.println(c.message());
+}
+// Only possible with Java21+ or 17 with preview-enabled
+switch (c) {
+    case AnyError.ExceptionError<?> x -> x.error().printStackTrace();
+    case AnyError.EnumError<?> e -> {
+        if (e.error() instanceof DomainError de) {
+            de.doDomainSpecificLogging();
+        } else {
+            System.err.println(e.message());
+        }
+    }
+    default -> System.err.println(c.message());
+}
+/* // Only possible with Java21+
+switch (c) {
+    case AnyError.ExceptionError<?> x -> x.error().printStackTrace();
+    case AnyError.EnumError<?> e when e.error() instanceof DomainError de ->
+            de.doDomainSpecificLogging();
+    default -> System.err.println(c.message());
+}
+*/
 ```
 
 `except()` is the bridge back to throwable code — useful with `Try`, where the error is guaranteed to be an `ExceptionError` but that cannot be expressed in the type system.
-
-**TODO** — confirm whether `AnyError.except()` should only be trusted after a `Try` operation, and document the contract.
 
 ---
 
