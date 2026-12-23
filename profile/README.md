@@ -4,9 +4,9 @@ Lightweight Java libraries for explicit error handling, immutable tuples, and ev
 
 | Project | Artifact | Current version | Overview |
 |---------|----------|-----------------|----------|
-| `javafn` (core) | `org.javafn:javafn` | 2.4.0 | Explicit error handling via `Result`, `Try`, `Results`, `ResultBatch`, `ResultFold`, `Either`, and primitive-specialized variants |
+| `javafn` (core) | `org.javafn:javafn` | 2.4.10 | Explicit error handling via `Result`, `Try`, `Results`, `ResultBatch`, `ResultFold`, `Either`, and primitive-specialized variants |
 | `javafn-tuples` | `org.javafn:javafn-tuples` | 1.1.5 | Immutable, strongly-typed `Pair`, `Trio`, `Quad`, `Index`, primitive specializations, and stream companions |
-| `javafn-utils` | `org.javafn:javafn-utils` | 0.2.0 | Lightweight developer ergonomics (`ToDo`, `Expect`, `RestartingThread`, `Data`, `Haltable`, `Iter`) |
+| `javafn-utils` | `org.javafn:javafn-utils` | 0.2.1 | Lightweight developer ergonomics (`ToDo`, `Expect`, `RestartingThread`, `Data`, `Haltable`, `Iter`) |
 
 ## Dependency Setup
 
@@ -16,7 +16,7 @@ Lightweight Java libraries for explicit error handling, immutable tuples, and ev
 <dependency>
     <groupId>org.javafn</groupId>
     <artifactId>javafn</artifactId>
-    <version>2.4.0</version>
+    <version>2.4.10</version>
 </dependency>
 <dependency>
     <groupId>org.javafn</groupId>
@@ -26,16 +26,16 @@ Lightweight Java libraries for explicit error handling, immutable tuples, and ev
 <dependency>
     <groupId>org.javafn</groupId>
     <artifactId>javafn-utils</artifactId>
-    <version>0.2.0</version>
+    <version>0.2.1</version>
 </dependency>
 ```
 
 **Gradle**
 
 ```gradle
-implementation 'org.javafn:javafn:2.4.0'
+implementation 'org.javafn:javafn:2.4.10'
 implementation 'org.javafn:javafn-tuples:1.1.5'
-implementation 'org.javafn:javafn-utils:0.2.0'
+implementation 'org.javafn:javafn-utils:0.2.1'
 ```
 
 ---
@@ -538,7 +538,7 @@ Primitive-specialized counterparts to `Result<OK>` avoid boxing when the success
 | `Result<OK>` | `IntResult` | `int` | `int` | `OptionalInt` | `Result<Integer>` |
 | `Result<OK>` | `LongResult` | `long` | `long` | `OptionalLong` | `Result<Long>` |
 | `Result<OK>` | `DoubleResult` | `double` | `double` | `OptionalDouble` | `Result<Double>` |
-| `Result<OK>` | `VoidResult` | (none) | — | — | `Result<VoidResult.Unit>` |
+| `Result<OK>` | `VoidResult` | (none) | — | — | — |
 
 Each exposes the same core operations (`ok`, `err`, `map`, `mapErr`, `flatMap`, `flatRecover`, `recoverIf`, `failIf`, `withContext`, `ifOk`, `ifErr`, `reduce`, `consume`, `batch()`), plus cross-type conversions without boxing:
 
@@ -567,7 +567,7 @@ final IntResult.Err err = IntResult.err("bad");
 final LongResult longErr = err.intoLong();
 ```
 
-`VoidResult` carries no value on success—essentially a self-documenting alternative to `Optional<AnyError>` where success vs. failure is explicit in the type:
+`VoidResult` carries no value on success—essentially a self-documenting alternative to `Optional<AnyError>` where success vs. failure is explicit in the type (unlike primitive results, it has no `opt()` or `boxed()`):
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#void_result -->
 ```java
@@ -667,7 +667,7 @@ if (schedule instanceof Either.Left<Instant, DayOfWeek> left) {
     final DayOfWeek dayOfWeek = right.value();
     description = "Recurring export on " + dayOfWeek;
 } else {
-    throw new IllegalStateException("Not possible, but required until Java21+");
+    throw Expect.exhaustiveMatchOnSealedType(Either.class);
 }
 System.out.println(description);
 
@@ -677,12 +677,11 @@ final String sameDescription = schedule.reduce(
         dayOfWeek -> "Recurring export on " + dayOfWeek);
 System.out.println(sameDescription);
 
-// Side effect: log the schedule details, returning the Either unmodified
+// Terminal side effect: dispatch by variant
 schedule.use(
     instant -> System.out.println("Scheduled at: " + instant),
     day -> System.out.println("Recurring on: " + day)
 );
-
 ```
 
 `Either` follows the same conventions as `Result` (`Left` ≈ `Err`, `Right` ≈ `Ok`).
@@ -944,14 +943,17 @@ import org.javafn.utils.Expect;
 // Throw an IllegalStateException with a helpful message
 throw Expect.unmet("the list should have exactly one element here");
 
-// Deferred form
-IllegalStateException ex = Expect.that("unreachable branch");
+// Deferred form (returns Supplier<IllegalStateException>, e.g. for Optional.orElseThrow)
+Expect.IllegalStateExceptionSupplier ex = Expect.that("unreachable branch");
 
 // Guard a condition
 Expect.that(() -> index >= 0, "index must be non-negative");
 
 // Optional.orElseThrow when you know it's present
 String v = optional.orElseThrow(Expect.optionalPresent());
+
+// Exhaustive match fallback on a sealed type in Java 17
+throw Expect.exhaustiveMatchOnSealedType(Result.class);
 
 // Private constructor for static-only classes
 private Utils() { Expect.staticConstructorNotCalled(this.getClass()); }
@@ -1006,7 +1008,7 @@ import org.javafn.utils.Haltable;
 
 Haltable<MyManager> handle = new Haltable<>(manager, manager::shutdown);
 MyManager m = handle.component();
-handle = handle.halt();   // runs shutdown; component() now returns null
+handle = handle.halt();   // runs shutdown and returns null (any retained reference's component() also returns null)
 ```
 
 `halt()` is one-shot and not threadsafe.
