@@ -4,7 +4,7 @@ Lightweight Java libraries for explicit error handling, immutable tuples, and ev
 
 | Project | Artifact | Current version | Overview |
 |---------|----------|-----------------|----------|
-| `javafn` (core) | `org.javafn:javafn` | 2.4.10 | Explicit error handling via `Result`, `Try`, `Results`, `ResultBatch`, `ResultFold`, `Either`, and primitive-specialized variants |
+| `javafn` (core) | `org.javafn:javafn` | 2.6.0 | Explicit error handling via `Result`, `Failure`, `Try`, `Results`, `ResultBatch`, `ResultFold`, `Either`, and primitive-specialized variants |
 | `javafn-tuples` | `org.javafn:javafn-tuples` | 1.1.5 | Immutable, strongly-typed `Pair`, `Trio`, `Quad`, `Index`, primitive specializations, and stream companions |
 | `javafn-utils` | `org.javafn:javafn-utils` | 0.2.1 | Lightweight developer ergonomics (`ToDo`, `Expect`, `RestartingThread`, `Data`, `Haltable`, `Iter`) |
 
@@ -16,7 +16,7 @@ Lightweight Java libraries for explicit error handling, immutable tuples, and ev
 <dependency>
     <groupId>org.javafn</groupId>
     <artifactId>javafn</artifactId>
-    <version>2.4.10</version>
+    <version>2.6.0</version>
 </dependency>
 <dependency>
     <groupId>org.javafn</groupId>
@@ -33,7 +33,7 @@ Lightweight Java libraries for explicit error handling, immutable tuples, and ev
 **Gradle**
 
 ```gradle
-implementation 'org.javafn:javafn:2.4.10'
+implementation 'org.javafn:javafn:2.6.0'
 implementation 'org.javafn:javafn-tuples:1.1.5'
 implementation 'org.javafn:javafn-utils:0.2.1'
 ```
@@ -42,7 +42,7 @@ implementation 'org.javafn:javafn-utils:0.2.1'
 
 ## `javafn` (Core)
 
-Instead of hiding failure behind unchecked exceptions or breaking stream pipelines with `try`/`catch`, `javafn` puts failure in the return type: `Result<OK>` is a sealed interface that is either `Result.Ok<OK>` (a non-null value) or `Result.Err<OK>` (an `AnyError`).
+Instead of hiding failure behind unchecked exceptions or breaking stream pipelines with `try`/`catch`, `javafn` puts failure in the return type: `Result<OK>` is a sealed interface that is either `Result.Ok<OK>` (a non-null value) or `Result.Err<OK>` (a `Failure`).
 
 | When you need to… | Reach for |
 |-------------------|-----------|
@@ -52,6 +52,7 @@ Instead of hiding failure behind unchecked exceptions or breaking stream pipelin
 | Filter & unwrap a `Stream<Result<T>>` (with optional error logging) | `Stream::mapMulti` + `Oks.extract()` / `Oks.extractOr(...)` |
 | Validate a homogeneous stream and collect every error | `ResultBatch` (`Result.batch()`) |
 | Validate heterogeneous fields (mixed types/primitives) and collect every error | `ResultFold` (`ResultFold.create()`) |
+| Compose, deduplicate, inspect, or log structured errors | `Failure` (`withContext`, `joined`, `findFirst`, `exception`, `exceptionOrNull`) |
 | Avoid boxing for `int`, `long`, `double`, or `void` outcomes | `IntResult`, `LongResult`, `DoubleResult`, `VoidResult` |
 | Return one of two equally valid alternatives (neither is an error) | `Either<L, R>` |
 
@@ -61,7 +62,7 @@ Instead of hiding failure behind unchecked exceptions or breaking stream pipelin
 
 #### Construction
 
-`Result.ok(...)` wraps a non-null value; `Result.err(...)` accepts a message, format string, `Exception`, `Enum`, `List<String>`, or `AnyError`:
+`Result.ok(...)` wraps a non-null value; `Result.err(...)` accepts a message, format string, `Exception`, `List<String>`, or `Failure` (including custom `Failure.CustomFailure` records/enums), as well as formatted contextual overloads `Result.err(exceptionOrFailure, fmt, args...)`:
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#result_creation -->
 ```java
@@ -94,7 +95,7 @@ if (res instanceof Result.Ok<Foo> asOk) {
     final Foo foo = asOk.value();
     foo.doFooThings();
 } else if (res instanceof Result.Err<Foo> asErr) {
-    final AnyError err = asErr.value();
+    final Failure err = asErr.value();
     System.err.println("Oh no! " + err.message());
 }
 ```
@@ -129,8 +130,7 @@ final Result<String> summary = resBar
 
 // Recover with a fallback operation that can itself fail
 final Result<Bar> maybeRecovered = resBar.flatRecover(err -> {
-    if (err instanceof AnyError.EnumError<?> domainErr &&
-            domainErr.error().equals(DomainError.FOO_NOT_FOUND)) {
+    if (err.findFirst(DomainError.class).filter(DomainError.FOO_NOT_FOUND::equals).isPresent()) {
         return doWork(new Foo("Try again with good Foo"));
     }
     return Result.err(err);
@@ -182,7 +182,7 @@ public LongResult switchExpression() {
 }
 ```
 
-`Err.into()` (along with `intoInt()`, `intoLong()`, `intoDouble()`, and `intoVoid()`) adapts the error's expected `OK` type without changing the underlying `AnyError`.
+`Err.into()` (along with `intoInt()`, `intoLong()`, `intoDouble()`, and `intoVoid()`) adapts the error's expected `OK` type without changing the underlying `Failure`. Because `withContext` and `mapErr` return the covariant `Err` variant, you can attach context directly in an early return (`return asErr.withContext("loading %s", id).into();`).
 
 #### Side Effects & Consumption
 
@@ -256,7 +256,7 @@ final IntResult recovered = IntResult.err("parse failed")
 final Result<Foo> checked = Result.ok(new Foo("hello"))
         .failIf(
             not(Foo::isStateValid),
-            foo -> AnyError.from("validation failed"));
+            foo -> Failure.from("validation failed"));
 ```
 
 #### Stream Companions: `Result.Oks` and `Result.Errs`
@@ -276,7 +276,7 @@ final List<UUID> validIds = randomResults().stream()
         .toList();
 
 // Collect only the errors (discarding ok values)
-final List<AnyError> errors = randomResults().stream()
+final List<Failure> errors = randomResults().stream()
         .mapMulti(Result.Errs.extract())
         .toList();
 ```
@@ -294,7 +294,7 @@ final List<Foo> validFoos = Stream.of(result1, result2)
         .map(Oks.map(Foo::updateState))
         .map(Oks.failIf(
                 not(Foo::isStateValid),
-                foo -> AnyError.from("invalid state")))
+                foo -> Failure.from("invalid state")))
         .mapMulti(Oks.extractOr(e -> {
             if (e.message().contains("fatal")) {
                 System.err.println(e);
@@ -311,7 +311,7 @@ Primitive companions (`IntResult.Oks`, `LongResult.Oks`, `DoubleResult.Oks`) pro
 
 ### `Try`
 
-`Try` bridges exception-throwing APIs into `Result`s, which is especially helpful inside streams where checked exceptions aren't allowed in lambdas. It catches `Exception` (not `Error`/`Throwable`) and wraps it in an `AnyError.ExceptionError`:
+`Try` bridges exception-throwing APIs into `Result`s, which is especially helpful inside streams where checked exceptions aren't allowed in lambdas. It catches `Exception` (not `Error`/`Throwable`) and wraps it in a `Failure.ExceptionFailure`:
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#try_usage -->
 ```java
@@ -357,7 +357,7 @@ Full `Try` method family:
 | Stream consumer | `Try.toUse(consumer)` → `Function<T, VoidResult>` | — |
 | Stream mapper | `Try.toMap(fn)` → `Function<I, Result<O>>` | `toMapToInt`/`Long`/`Double`, `toMapFromInt`/`Long`/`Double` |
 
-Because `Try` catches any `Exception`, if you need to handle or recover from specific exception types, inspect the caught exception via `flatRecover`/`recoverIf` (checking `err instanceof AnyError.ExceptionError<?> x && x.error() instanceof ...`).
+Because `Try` catches any `Exception`, if you need to handle or recover from specific exception types, inspect the caught exception via `flatRecover`/`recoverIf` (for example, `err.findException(NoSuchFileException.class).isPresent()` or `err instanceof Failure.ExceptionFailure x && x.error() instanceof ...`).
 
 ---
 
@@ -401,15 +401,15 @@ final Result<Path> validated = parts.stream()
     .map(Result::ok)
     .map(Oks.failIf(
             String::isBlank,
-            part -> AnyError.from("path part must not be blank")))
+            part -> Failure.from("path part must not be blank")))
     .map(Oks.failIf(
         part -> part.contains(".."),
-        part -> AnyError.from("path part cannot contain '..'")))
+        part -> Failure.from("path part cannot contain '..'")))
     // ...
     .collect(Result.batch())
     .reduce((errs, oks) -> errs.isEmpty()
         ? Result.ok(Path.of(relativePath))
-        : AnyError.joined(errs).fail());
+        : Failure.joined(errs).fail());
 ```
 
 Inspect `hasErrors()` (or `isOnlyOks()`, `isOnlyErrors()`, `hasBoth()`, `hasOks()`) to decide between transactional rollback and partial success:
@@ -430,7 +430,7 @@ final ResultBatch<Foo> batch = tasks.stream().collect(Result.batch());
 if (batch.hasErrors()) {
     // Rollback: report all errors, drop the successes
     batch.oks().forEach(Foo::rollback);
-    final Result<List<Foo>> aborted = AnyError
+    final Result<List<Foo>> aborted = Failure
             .joined(batch.errors()).fail();
 } else {
     // Commit: all succeeded, use the oks
@@ -461,7 +461,7 @@ final HttpResponse response = getClientFoos().stream()
                 oks -> new HttpResponse().code(200).entity(oks));
 ```
 
-`ResultBatch` also provides `empty()`, `of(...)`, `append`, `map(errFn, okFn)`, `mapErrs`, `mapOks`, `consume`, and `size()`. Primitive batches (`IntResultBatch`, `LongResultBatch`, `DoubleResultBatch`) store unboxed arrays (`int[]`/`long[]`/`double[]`, folding to `Result<int[]>` etc. and supporting `mapOksToObjs`), and `VoidResultBatch` tracks `okCount` and folds to `VoidResult`.
+`ResultBatch` also provides `empty()`, `of(...)`, `append`, `map(errFn, okFn)`, `mapErrs`, `mapOks`, `consume`, `errorCount()`, `errorCounts()`, `joinedError()`, and `size()`. Identical failures are deduplicated at collection time (`errorCounts()` preserves insertion order and counts; `joinedError()` / `fold()` format repeated failures with `(xN)`). Primitive batches (`IntResultBatch`, `LongResultBatch`, `DoubleResultBatch`) store unboxed arrays (`int[]`/`long[]`/`double[]`, folding to `Result<int[]>` etc. and supporting `mapOksToObjs`), and `VoidResultBatch` tracks `okCount` and folds to `VoidResult`.
 
 ---
 
@@ -493,11 +493,11 @@ public record UserProfile(
                 field(fields, "id").flatMap(Try.toMap(UUID::fromString)));
         final ResultFold.Slot<String> username = fold.add(
                 field(fields, "username")
-                        .failIf(u -> u.length() < 3, u -> AnyError.from("username must be at least 3 chars")));
+                        .failIf(u -> u.length() < 3, u -> Failure.from("username must be at least 3 chars")));
         final ResultFold.IntSlot age = fold.add(
                 field(fields, "age")
                         .flatMapToInt(Results::parseInt)
-                        .failIf(a -> a < 0, a -> AnyError.from("age must be non-negative")));
+                        .failIf(a -> a < 0, a -> Failure.from("age must be non-negative")));
         final ResultFold.DoubleSlot score = fold.add(
                 field(fields, "score").flatMapToDouble(Try.toMapToDouble(Double::parseDouble)));
         final ResultFold.Slot<Optional<LocalDate>> renewalDate = fold.add(
@@ -567,7 +567,7 @@ final IntResult.Err err = IntResult.err("bad");
 final LongResult longErr = err.intoLong();
 ```
 
-`VoidResult` carries no value on success—essentially a self-documenting alternative to `Optional<AnyError>` where success vs. failure is explicit in the type (unlike primitive results, it has no `opt()` or `boxed()`):
+`VoidResult` carries no value on success—essentially a self-documenting alternative to `Optional<Failure>` where success vs. failure is explicit in the type (unlike primitive results, it has no `opt()` or `boxed()`, though `AnyResult.boxed()` returns `Result<VoidResult.Unit>`):
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#void_result -->
 ```java
@@ -580,61 +580,79 @@ resResourceClose.consume(
         err -> System.err.println("Failed to close resource: " + err.message()),
         () -> System.out.println("Success"));
 
-// failIf on VoidResult uses BooleanSupplier / Supplier<AnyError>
+// failIf on VoidResult uses BooleanSupplier / Supplier<Failure>
 final VoidResult checked = resResourceClose
     .failIf(resourceFile::exists,
-            () -> AnyError.from("Close should have deleted the file"));
+            () -> Failure.from("Close should have deleted the file"));
 ```
 
 Each specialized result has its own `Oks` and `Errs` stream companions (`IntResult.Oks`, `IntResult.Errs`, …) typed to primitive functional interfaces (`IntPredicate`, `IntConsumer`, `IntUnaryOperator`, …).
 
 ---
 
-### `AnyError`
+### `Failure`
 
-Every `Result.Err` carries an `AnyError` instead of adding a second generic error parameter to `Result`. Avoiding `<OK, ERR>` keeps signatures compatible across layers (you never have to synthesize a fake exception stack trace just to return a string message from an API expecting `Exception`). `AnyError` is an open interface, so libraries can define custom domain error types alongside the built-in implementations:
+Every `Result.Err` carries a `Failure` instead of adding a second generic error parameter to `Result`. Avoiding `<OK, ERR>` keeps signatures compatible across layers (you never have to synthesize a fake exception stack trace just to return a string message from an API expecting `Exception`). `Failure` is a sealed, composable error tree with a `non-sealed` `CustomFailure` leaf extension point for domain-specific `record`s and `enum`s:
 
-* `StringError` — a plain or `String.format`-formatted message.
-* `ExceptionError<E>` — wraps a caught `Exception`.
-* `EnumError<E>` — wraps an enum constant (`message()` returns `error.name()`).
-* `ErrorWithContext` — attaches a context prefix to an underlying `AnyError` (created via `withContext(...)`).
-* `ErrorList` — joins multiple `AnyError`s, separating their messages with `\n`.
+* `StringFailure` — a plain or `String.format`-formatted message.
+* `ExceptionFailure` — wraps a caught `Exception` (uses value equality on exception class/message and direct cause class/message for deduplication).
+* `CustomFailure` — `non-sealed` `LeafFailure` extension point for immutable domain error types (such as `record`s or `enum`s implementing `Failure.CustomFailure`).
+* `ContextualFailure` — attaches a context prefix to an underlying `Failure` (created via `withContext(...)` or `Result.err(cause, fmt, args...)`).
+* `FailureSet` — deduplicates and joins multiple `Failure`s (created via `Failure.joined(...)`, `Failure.joining()`, `ResultFold`, or `*ResultBatch`).
 
-Every `AnyError` implements `message()`, and `Err` records expose `.message()`, `.except()`, `.exceptUnchecked()`, and `.join(...)` directly so you rarely need `.value()` just to format or combine an error. *(Note: `ExceptionError.message()` currently renders the exception's stack trace; API refinements around `AnyError` error lists and exception extraction are planned.)*
+#### Formatting & Deduplication
 
-There is intentionally no `Throwable` error wrapper: non-`Exception` `Throwable` subclasses (`Error`, e.g., `OutOfMemoryError`) represent fatal JVM failures that should not be swallowed into normal control flow. If a third-party library misuses `Throwable`, either wrap it in a `RuntimeException` or implement a custom `AnyError`.
+* **Human-readable messages without stack traces:** `message()` formats single-leaf context chains inline (`loading dataset: IOException: disk full`) and nested failure sets with plain ASCII indentation and `- ` bullets, without embedding stack traces.
+* **Storage-time deduplication:** Joining or batching repeated failures collapses duplicates at collection time (keeping memory bounded on large homogeneous failure batches) and renders repeat counts as `(xN)` (e.g., `IOException: Connection refused (x1000)`).
+* **Tree inspection:** Traverse or query composed failures with `walk()`, `leaves()`, `findFirst(Class)`, `findAll(Class)`, `exceptions()`, and `findException(Class)`.
+
+There is intentionally no `Throwable` failure wrapper: non-`Exception` `Throwable` subclasses (`Error`, e.g., `OutOfMemoryError`) represent fatal JVM failures that should not be swallowed into normal control flow. If a third-party library misuses `Throwable`, either wrap it in a `RuntimeException` or implement a `CustomFailure`.
 
 <!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#any_error -->
 ```java
 // From a string (plain or formatted)
-final AnyError a = AnyError.from("something went wrong");
-final AnyError b = AnyError.from("code %d, '%s' not found",
+final Failure a = Failure.from("something went wrong");
+final Failure b = Failure.from("code %d, '%s' not found",
         404, "client_requested_file");
 
-// From an exception or enum
-final AnyError c = AnyError.from(new NumberFormatException("not a number"));
-final AnyError d = AnyError.from(DomainError.INVALID_INPUT);
+// From an exception, or a custom Failure leaf (e.g. an enum or record implementing Failure.CustomFailure)
+final Failure c = Failure.from(new NumberFormatException("not a number"));
+final Failure d = DomainError.INVALID_INPUT;
 
 // Add context or join several errors into one
-final AnyError contextual = b.withContext("while fetching report");
-final AnyError combined = a.join(contextual).join(c);
+final Failure contextual = b.withContext("while fetching report");
+final Failure combined = Failure.joined(a, contextual, c, d);
 final String msg = combined.message();
 
-// Turn any AnyError into an Err Result (also failInt/failLong/failDouble/failVoid)
+// Turn any Failure into an Err Result (also failInt/failLong/failDouble/failVoid)
 final Result<String> fail = a.fail();
 
 // Inspect specific error implementations when needed
-if (c instanceof AnyError.ExceptionError<?> x) {
+if (c instanceof Failure.ExceptionFailure x) {
     x.error().printStackTrace();
-} else if (c instanceof AnyError.EnumError<?> e
-        && e.error() instanceof DomainError de) {
+} else if (c instanceof DomainError de) {
     de.doDomainSpecificLogging();
 } else {
     System.err.println(c.message());
 }
 ```
 
-`except()` (checked `Exception`) and `exceptUnchecked()` (`RuntimeException`) bridge back to throwing code when crossing into an exception-based boundary.
+#### Logging & Bridging to Exceptions
+
+Both `Failure` and every `Err` variant (`AnyErrVariant`) expose identical exception methods—separating honest observation from explicit throwing conversion:
+
+* `exception()` (`Optional<Exception>`) and `exceptionOrNull()` (`@Nullable Exception`) — return empty/`null` when no real exception occurred, the exact unwrapped `Exception` when 1 occurred, or a stackless `FailureException` carrying the first exception as `cause` and remaining distinct exceptions as `Suppressed` when 2+ occurred.
+* `toException()` (`Exception`) and `toRuntimeException()` (`RuntimeException`) — always return a throwable `Exception` / `RuntimeException` (wrapping context or non-exception failures in a `FailureException`) for crossing back into exception-based APIs.
+
+<!-- snips: ../../javafn/main/src/test/java/org/javafn/examples/ExamplesMain.java#failure_exceptions -->
+```java
+final Result<Foo> res = doWork();
+if (res instanceof Result.Err<Foo> asErr) {
+    // SLF4J idiom: logger.error(asErr.message(), asErr.exceptionOrNull());
+    System.err.println(asErr.message());
+    asErr.exception().ifPresent(Throwable::printStackTrace);
+}
+```
 
 ---
 
